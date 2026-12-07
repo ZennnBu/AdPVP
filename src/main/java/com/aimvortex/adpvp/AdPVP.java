@@ -40,8 +40,10 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
     private static final class Match {
         final UUID a, b;
         final String mode;
+        final boolean eventMatch;
         int hitsA, hitsB;
-        Match(UUID a, UUID b, String mode) { this.a=a; this.b=b; this.mode=mode; }
+        Match(UUID a, UUID b, String mode) { this(a,b,mode,false); }
+        Match(UUID a, UUID b, String mode, boolean eventMatch) { this.a=a; this.b=b; this.mode=mode; this.eventMatch=eventMatch; }
         UUID opponent(UUID id) { return a.equals(id) ? b : a; }
         boolean contains(UUID id) { return a.equals(id)||b.equals(id); }
     }
@@ -267,8 +269,9 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
             startMatch(p1,p2,mode);
         }
     }
-    private void startMatch(Player a,Player b,String mode) {
-        Match match=new Match(a.getUniqueId(),b.getUniqueId(),mode);
+    private void startMatch(Player a,Player b,String mode) { startMatch(a,b,mode,false); }
+    private void startMatch(Player a,Player b,String mode,boolean eventMatch) {
+        Match match=new Match(a.getUniqueId(),b.getUniqueId(),mode,eventMatch);
         matches.put(match.a,match); matches.put(match.b,match);
         active.put(match.a,mode); active.put(match.b,mode);
         Location s1=location(modePath(mode)+".spawn1"),s2=location(modePath(mode)+".spawn2");
@@ -299,6 +302,18 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         for(UUID id:List.of(m.a,m.b)) {
             Player p=Bukkit.getPlayer(id);
             if(p!=null)restore(p,true);
+        }
+        if(m.eventMatch && eventMode!=null && winner!=null) {
+            eventPlayers.add(winner);
+            boolean another=matches.values().stream().anyMatch(x->x.eventMatch);
+            if(!another) {
+                if(eventPlayers.size()==1) {
+                    UUID champion=eventPlayers.iterator().next();
+                    Player cp=Bukkit.getPlayer(champion);
+                    Bukkit.broadcastMessage(PREFIX+c("&6Event champion: &f"+(cp==null?"Unknown":cp.getName())+"&6!"));
+                    eventPlayers.clear(); eventMode=null;
+                } else if(eventPlayers.size()>=2) Bukkit.broadcastMessage(PREFIX+c("&eEvent round complete. Admin: run /adpvp event round for the next round."));
+            }
         }
         for(UUID sid:new ArrayList<>(spectators.keySet())) {
             if(spectators.get(sid).equals(m.a)||spectators.get(sid).equals(m.b)) {
@@ -392,7 +407,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         for(int i=0;i+1<entrants.size();i+=2) {
             Player a=Bukkit.getPlayer(entrants.get(i)),b=Bukkit.getPlayer(entrants.get(i+1));
             if(a!=null&&b!=null&&!active.containsKey(a.getUniqueId())&&!active.containsKey(b.getUniqueId())) {
-                enterSession(a,eventMode);enterSession(b,eventMode);startMatch(a,b,eventMode);
+                enterSession(a,eventMode);enterSession(b,eventMode);startMatch(a,b,eventMode,true);
             }
         }
         if(entrants.size()%2==1) {
@@ -471,7 +486,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
             }return;
         }
         if(title.startsWith(KIT_PREFIX)) {
-            if(raw<0||raw>=54){e.setCancelled(true);return;}
+            if(raw<0){e.setCancelled(true);return;}\n            if(raw>=54){if(e.isShiftClick())e.setCancelled(true);return;}
             if(raw==49||raw==50||raw==52){e.setCancelled(true);return;}
             if(raw==51){e.setCancelled(true);String mode=title.substring(KIT_PREFIX.length()).toLowerCase(Locale.ROOT);players.set(p.getUniqueId()+".kits."+mode,null);savePlayers();p.closeInventory();tell(p,"&eKit reset to default.");return;}
             if(raw==53){e.setCancelled(true);String mode=title.substring(KIT_PREFIX.length()).toLowerCase(Locale.ROOT);saveKitEditor(p,e.getInventory(),mode);p.closeInventory();return;}
@@ -494,7 +509,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         else if(e.getDamager() instanceof org.bukkit.entity.Projectile projectile&&projectile.getShooter() instanceof Player p)attacker=p;
         if(attacker==null)return;
         Match vm=matches.get(victim.getUniqueId()),am=matches.get(attacker.getUniqueId());
-        if(vm==null||am==null||vm!=am){e.setCancelled(true);return;}
+        if(vm==null||am==null||vm!=am){\n            if(active.containsKey(victim.getUniqueId())||active.containsKey(attacker.getUniqueId())||!openWorldPvp)e.setCancelled(true);\n            return;\n        }
         lastHit.put(victim.getUniqueId(),attacker.getUniqueId());
         if(vm.mode.equals("boxing")) {
             if(vm.a.equals(attacker.getUniqueId()))vm.hitsA++;else vm.hitsB++;
@@ -511,7 +526,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         if(killer!=null&&killer.equals(m.opponent(id)))players.set(killer+".stats.kills",players.getInt(killer+".stats.kills")+1);
         players.set(id+".stats.deaths",players.getInt(id+".stats.deaths")+1);savePlayers();
         UUID winner=m.opponent(id);
-        Bukkit.getScheduler().runTask(this,()->finishMatch(m,winner,"Opponent eliminated."));
+        Bukkit.getScheduler().runTaskLater(this,()->finishMatch(m,winner,"Opponent eliminated."),2L);
     }
     @EventHandler public void onRespawn(PlayerRespawnEvent e) {
         Player p=e.getPlayer();Match m=matches.get(p.getUniqueId());
@@ -527,7 +542,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
     }
     @EventHandler public void onJoin(PlayerJoinEvent e) {
         Player p=e.getPlayer();players.set(p.getUniqueId()+".last-name",p.getName());
-        if(players.contains(p.getUniqueId()+".session.contents")) {
+        if(!p.hasPlayedBefore()) { Location first=location("settings.selector-spawn"); if(first!=null)p.teleport(first); }\n        if(players.contains(p.getUniqueId()+".session.contents")) {
             Bukkit.getScheduler().runTaskLater(this,()->{if(p.isOnline())restore(p,true);},2L);
         }
         savePlayers();
