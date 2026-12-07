@@ -184,7 +184,10 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         if(!modeIds.contains(mode)){msg(p,"mode-missing");return;}
         if(!active.containsKey(p.getUniqueId())) snapshot(p);
         active.put(p.getUniqueId(),mode); players.set(p.getUniqueId()+".active",mode); savePlayers();
-        p.getInventory().clear(); applyKit(p,mode);
+        p.getInventory().clear();
+        p.getEnderChest().clear();
+        p.setLevel(0); p.setExp(0.0f); p.setTotalExperience(0);
+        applyKit(p,mode);
         Location spawn=readLocation(modePath(mode)+".spawn1");
         if(spawn==null) spawn=readLocation("settings.selector-spawn");
         if(spawn!=null)p.teleport(spawn);
