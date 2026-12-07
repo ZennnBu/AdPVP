@@ -479,6 +479,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
     @EventHandler public void onInventoryClick(InventoryClickEvent e) {
         if(!(e.getWhoClicked() instanceof Player p))return;
         String title=e.getView().getTitle();int raw=e.getRawSlot();
+        if(getConfig().getBoolean("settings.protect-selector-inventory",true) && (isSelector(e.getCurrentItem())||isSelector(e.getCursor()))){e.setCancelled(true);return;}
         if(title.equals(MODE_TITLE)||title.equals(ADMIN_TITLE)){e.setCancelled(true);if(e.getCurrentItem()==null)return;
             if(title.equals(MODE_TITLE)) {
                 String[] ids={"axe","sword","crystal","uhc","boxing","mace","spear"};int[] slots={10,11,12,13,14,15,16};
