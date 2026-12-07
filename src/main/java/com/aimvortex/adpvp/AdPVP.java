@@ -98,6 +98,29 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         inv.setItem(22,named(Material.BOOK,"&f&lYour Kit","&7Edit the kit for your active mode"));
         p.openInventory(inv);
     }
+    private void openKitEditor(Player p,String mode) {
+        String title="§0§lKit Editor §8» §6"+mode.toUpperCase(Locale.ROOT);
+        Inventory inv=Bukkit.createInventory(null,54,title);
+        String key=p.getUniqueId()+".kits."+mode;
+        ItemStack[] contents=players.contains(key+".contents")?readItems(players.getList(key+".contents"),36):p.getInventory().getStorageContents();
+        ItemStack[] armor=players.contains(key+".armor")?readItems(players.getList(key+".armor"),4):p.getInventory().getArmorContents();
+        for(int i=0;i<36;i++) if(contents[i]!=null) inv.setItem(i,contents[i]);
+        for(int i=0;i<4;i++) if(armor[i]!=null) inv.setItem(45+i,armor[i]);
+        inv.setItem(49,named(Material.PAPER,"&fArmor slots","&7Slots 46-49 are helmet, chestplate, leggings, boots"));
+        inv.setItem(53,named(Material.LIME_DYE,"&a&lSAVE KIT","&7Click to save your personal "+mode+" kit"));
+        p.openInventory(inv);
+    }
+    private void saveKitFromEditor(Player p,Inventory inv,String mode) {
+        ItemStack[] contents=new ItemStack[36];
+        for(int i=0;i<36;i++) contents[i]=inv.getItem(i);
+        ItemStack[] armor=new ItemStack[4];
+        for(int i=0;i<4;i++) armor[i]=inv.getItem(45+i);
+        String path=p.getUniqueId()+".kits."+mode;
+        players.set(path+".contents",contents);
+        players.set(path+".armor",armor);
+        savePlayers();
+        p.sendMessage(color("&6&lAdPVP &8» &a"+mode+" kit saved."));
+    }
     private void openAdmin(Player p) {
         Inventory inv=Bukkit.createInventory(null,27,ADMIN_GUI); fill(inv);
         inv.setItem(11,named(Material.COMPASS,"&6Set Selector Spawn","&7Save your current location"));
@@ -203,7 +226,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
             if(mode==null){p.sendMessage(color("&cJoin a mode first."));return true;}
             if(args.length>1&&args[1].equalsIgnoreCase("save"))saveKit(p,mode);
             else if(args.length>1&&args[1].equalsIgnoreCase("reset")){players.set(p.getUniqueId()+".kits."+mode,null);savePlayers();applyKit(p,mode);}
-            else {editing.put(p.getUniqueId(),mode);p.sendMessage(color("&eEdit your inventory, then use /adpvp kit save."));}
+            else openKitEditor(p,mode);
             return true;
         }
         if(args.length==2&&(args[1].equalsIgnoreCase("setspawn1")||args[1].equalsIgnoreCase("setspawn2"))) {
@@ -222,12 +245,25 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
     @EventHandler public void onClick(InventoryClickEvent e) {
         if(!(e.getWhoClicked() instanceof Player p))return;
         String title=e.getView().getTitle();
+        if(title.startsWith("§0§lKit Editor §8» §6")) {
+            if(e.getRawSlot()<0 || e.getRawSlot()>=54) { e.setCancelled(true); return; }
+            if(e.getRawSlot()==49 || e.getRawSlot()==50 || e.getRawSlot()==51 || e.getRawSlot()==52) { e.setCancelled(true); return; }
+            if(e.getRawSlot()==53) {
+                e.setCancelled(true);
+                String mode=title.substring("§0§lKit Editor §8» §6".length()).toLowerCase(Locale.ROOT);
+                saveKitFromEditor(p,e.getInventory(),mode);
+                p.closeInventory();
+                return;
+            }
+            if(e.getRawSlot()>=36 && e.getRawSlot()<=44) e.setCancelled(true);
+            return;
+        }
         if(title.equals(MODE_GUI)||title.equals(ADMIN_GUI)){e.setCancelled(true);if(e.getCurrentItem()==null)return;
             if(title.equals(MODE_GUI)){
                 int slot=e.getRawSlot(); String[] ids={"axe","sword","crystal","uhc","boxing","mace","spear"};
                 int[] slots={10,11,12,13,14,15,16};
                 for(int i=0;i<slots.length;i++)if(slot==slots[i]){p.closeInventory();joinMode(p,ids[i]);return;}
-                if(slot==22){String mode=active.get(p.getUniqueId());if(mode==null)p.sendMessage(color("&cJoin a mode first."));else{p.closeInventory();editing.put(p.getUniqueId(),mode);p.sendMessage(color("&eEdit your current inventory, then /adpvp kit save."));}}
+                if(slot==22){String mode=active.get(p.getUniqueId());if(mode==null)p.sendMessage(color("&cJoin a mode first."));else{p.closeInventory();openKitEditor(p,mode);}}
             } else if(p.hasPermission("adpvp.admin")) {
                 if(e.getRawSlot()==11){writeLocation("settings.selector-spawn",p.getLocation());p.sendMessage(color("&aSelector spawn saved."));}
                 else if(e.getRawSlot()==13||e.getRawSlot()==15){p.closeInventory();p.sendMessage(color("&eRun /adpvp <mode> setspawn"+(e.getRawSlot()==13?"1":"2")+" to save this location."));}
@@ -260,10 +296,5 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
     @EventHandler public void onDrop(PlayerDropItemEvent e) {
         if(active.containsKey(e.getPlayer().getUniqueId())&&e.getItemDrop().getItemStack().getType()==Material.NETHER_STAR)e.setCancelled(true);
     }
-    @EventHandler public void onClose(InventoryCloseEvent e) {
-        if(e.getPlayer() instanceof Player p && editing.containsKey(p.getUniqueId())) {
-            String mode=editing.remove(p.getUniqueId());
-            // Saving is explicit via /adpvp kit save to prevent accidental overwrites.
-        }
-    }
+    @EventHandler public void onClose(InventoryCloseEvent e) { }
 }
