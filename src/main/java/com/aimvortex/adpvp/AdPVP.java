@@ -441,7 +441,8 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
             else openKitEditor(p,mode);
             return true;
         }
-        if(sub.equals("selector")){if(!player(sender)||!admin(sender))return true;Player p=(Player)sender;Material mat=Material.matchMaterial(getConfig().getString("settings.selector-item.material","NETHER_STAR"));if(mat==null)mat=Material.NETHER_STAR;ItemStack selector=item(mat,SELECTOR_NAME,"&7Right-click to open AdPVP modes");p.getInventory().addItem(selector);tell(p,"&aMode selector item given.");return true;}\n        if(sub.equals("pvp")){if(!admin(sender))return true;if(args.length<2){tell(sender,"&cUsage: /adpvp pvp <on|off>");return true;}openWorldPvp=args[1].equalsIgnoreCase("on");getConfig().set("settings.open-world-pvp",openWorldPvp);saveConfig();tell(sender,"&aOpen-world PvP is now "+(openWorldPvp?"ON":"OFF")+".");return true;}
+        if(sub.equals("selector")){if(!player(sender)||!admin(sender))return true;Player p=(Player)sender;Material mat=Material.matchMaterial(getConfig().getString("settings.selector-item.material","NETHER_STAR"));if(mat==null)mat=Material.NETHER_STAR;ItemStack selector=item(mat,SELECTOR_NAME,"&7Right-click to open AdPVP modes");p.getInventory().addItem(selector);tell(p,"&aMode selector item given.");return true;}
+        if(sub.equals("pvp")){if(!admin(sender))return true;if(args.length<2){tell(sender,"&cUsage: /adpvp pvp <on|off>");return true;}openWorldPvp=args[1].equalsIgnoreCase("on");getConfig().set("settings.open-world-pvp",openWorldPvp);saveConfig();tell(sender,"&aOpen-world PvP is now "+(openWorldPvp?"ON":"OFF")+".");return true;}
         if(sub.equals("event")) {
             if(args.length>=2&&args[1].equalsIgnoreCase("join")){if(player(sender))joinEvent((Player)sender);return true;}
             if(!admin(sender))return true;
@@ -486,7 +487,8 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
             }return;
         }
         if(title.startsWith(KIT_PREFIX)) {
-            if(raw<0){e.setCancelled(true);return;}\n            if(raw>=54){if(e.isShiftClick())e.setCancelled(true);return;}
+            if(raw<0){e.setCancelled(true);return;}
+            if(raw>=54){if(e.isShiftClick())e.setCancelled(true);return;}
             if(raw==49||raw==50||raw==52){e.setCancelled(true);return;}
             if(raw==51){e.setCancelled(true);String mode=title.substring(KIT_PREFIX.length()).toLowerCase(Locale.ROOT);players.set(p.getUniqueId()+".kits."+mode,null);savePlayers();p.closeInventory();tell(p,"&eKit reset to default.");return;}
             if(raw==53){e.setCancelled(true);String mode=title.substring(KIT_PREFIX.length()).toLowerCase(Locale.ROOT);saveKitEditor(p,e.getInventory(),mode);p.closeInventory();return;}
@@ -509,7 +511,10 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         else if(e.getDamager() instanceof org.bukkit.entity.Projectile projectile&&projectile.getShooter() instanceof Player p)attacker=p;
         if(attacker==null)return;
         Match vm=matches.get(victim.getUniqueId()),am=matches.get(attacker.getUniqueId());
-        if(vm==null||am==null||vm!=am){\n            if(active.containsKey(victim.getUniqueId())||active.containsKey(attacker.getUniqueId())||!openWorldPvp)e.setCancelled(true);\n            return;\n        }
+        if(vm==null||am==null||vm!=am){
+            if(active.containsKey(victim.getUniqueId())||active.containsKey(attacker.getUniqueId())||!openWorldPvp)e.setCancelled(true);
+            return;
+        }
         lastHit.put(victim.getUniqueId(),attacker.getUniqueId());
         if(vm.mode.equals("boxing")) {
             if(vm.a.equals(attacker.getUniqueId()))vm.hitsA++;else vm.hitsB++;
@@ -542,13 +547,20 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
     }
     @EventHandler public void onJoin(PlayerJoinEvent e) {
         Player p=e.getPlayer();players.set(p.getUniqueId()+".last-name",p.getName());
-        if(!p.hasPlayedBefore()) { Location first=location("settings.selector-spawn"); if(first!=null)p.teleport(first); Material sm=Material.matchMaterial(getConfig().getString("settings.selector-item.material","NETHER_STAR"));if(sm==null)sm=Material.NETHER_STAR;p.getInventory().setItem(Math.max(0,Math.min(8,getConfig().getInt("settings.selector-item.slot",4))),item(sm,SELECTOR_NAME,"&7Right-click to open AdPVP modes")); }\n        if(players.contains(p.getUniqueId()+".session.contents")) {
+        if(!p.hasPlayedBefore()) { Location first=location("settings.selector-spawn"); if(first!=null)p.teleport(first); Material sm=Material.matchMaterial(getConfig().getString("settings.selector-item.material","NETHER_STAR"));if(sm==null)sm=Material.NETHER_STAR;p.getInventory().setItem(Math.max(0,Math.min(8,getConfig().getInt("settings.selector-item.slot",4))),item(sm,SELECTOR_NAME,"&7Right-click to open AdPVP modes")); }
+        if(players.contains(p.getUniqueId()+".session.contents")) {
             Bukkit.getScheduler().runTaskLater(this,()->{if(p.isOnline())restore(p,true);},2L);
         }
         savePlayers();
     }
     @EventHandler public void onDrop(PlayerDropItemEvent e) {
-        if(active.containsKey(e.getPlayer().getUniqueId())&&e.getItemDrop().getItemStack().getType()==Material.NETHER_STAR)e.setCancelled(true);
+        if(getConfig().getBoolean("settings.protect-selector-inventory",true) && isSelector(e.getItemDrop().getItemStack())) e.setCancelled(true);
+    }
+    @EventHandler public void onSwap(PlayerSwapHandItemsEvent e) {
+        if(getConfig().getBoolean("settings.protect-selector-inventory",true) && (isSelector(e.getMainHandItem()) || isSelector(e.getOffHandItem()))) e.setCancelled(true);
+    }
+    private boolean isSelector(ItemStack it) {
+        return it!=null && it.hasItemMeta() && SELECTOR_NAME.equals(it.getItemMeta().getDisplayName());
     }
     @EventHandler public void onCommandPreprocess(PlayerCommandPreprocessEvent e) {
         if(active.containsKey(e.getPlayer().getUniqueId())&&e.getMessage().toLowerCase(Locale.ROOT).startsWith("/enderchest"))e.setCancelled(true);
