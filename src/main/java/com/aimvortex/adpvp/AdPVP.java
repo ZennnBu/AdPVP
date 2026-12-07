@@ -441,11 +441,11 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
             else openKitEditor(p,mode);
             return true;
         }
-        if(sub.equals("pvp")){if(!admin(sender))return true;if(args.length<2){tell(sender,"&cUsage: /adpvp pvp <on|off>");return true;}openWorldPvp=args[1].equalsIgnoreCase("on");getConfig().set("settings.open-world-pvp",openWorldPvp);saveConfig();tell(sender,"&aOpen-world PvP is now "+(openWorldPvp?"ON":"OFF")+".");return true;}
+        if(sub.equals("selector")){if(!player(sender)||!admin(sender))return true;Player p=(Player)sender;Material mat=Material.matchMaterial(getConfig().getString("settings.selector-item.material","NETHER_STAR"));if(mat==null)mat=Material.NETHER_STAR;ItemStack selector=item(mat,SELECTOR_NAME,"&7Right-click to open AdPVP modes");p.getInventory().addItem(selector);tell(p,"&aMode selector item given.");return true;}\n        if(sub.equals("pvp")){if(!admin(sender))return true;if(args.length<2){tell(sender,"&cUsage: /adpvp pvp <on|off>");return true;}openWorldPvp=args[1].equalsIgnoreCase("on");getConfig().set("settings.open-world-pvp",openWorldPvp);saveConfig();tell(sender,"&aOpen-world PvP is now "+(openWorldPvp?"ON":"OFF")+".");return true;}
         if(sub.equals("event")) {
             if(args.length>=2&&args[1].equalsIgnoreCase("join")){if(player(sender))joinEvent((Player)sender);return true;}
             if(!admin(sender))return true;
-            if(args.length>=3&&args[1].equalsIgnoreCase("start")){startEvent(args[2].toLowerCase(Locale.ROOT),(Player)sender);return true;}
+            if(args.length>=3&&args[1].equalsIgnoreCase("start")){if(!(sender instanceof Player)){tell(sender,"&cThis command can only be used in-game.");return true;}startEvent(args[2].toLowerCase(Locale.ROOT),(Player)sender);return true;}
             if(args.length>=2&&args[1].equalsIgnoreCase("round")){startEventRound();return true;}
             if(args.length>=2&&args[1].equalsIgnoreCase("end")){eventMode=null;eventPlayers.clear();tell(sender,"&eEvent closed.");return true;}
             tell(sender,"&cUsage: /adpvp event start <mode> | round | end");return true;
@@ -457,11 +457,11 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
             setLocation(modePath(mode)+"."+point,p.getLocation());tell(p,"&aSaved "+point+" for "+mode+".");return true;
         }
         if(modeIds.contains(sub)){if(player(sender))queue((Player)sender,sub);return true;}
-        tell(sender,"&c/adpvp gui|admin|<mode>|duel|accept|leave|kit|stats|top|spectate|event|pvp");
+        tell(sender,"&c/adpvp gui|admin|<mode>|duel|accept|leave|kit|stats|top|spectate|event|pvp|selector");
         return true;
     }
     @Override public List<String> onTabComplete(CommandSender sender,Command command,String alias,String[] args) {
-        if(args.length==1)return List.of("gui","admin","axe","sword","crystal","uhc","boxing","mace","spear","duel","accept","leave","kit","stats","top","spectate","event","pvp");
+        if(args.length==1)return List.of("gui","admin","axe","sword","crystal","uhc","boxing","mace","spear","duel","accept","leave","kit","stats","top","spectate","event","pvp","selector");
         if(args.length==2&&args[0].equalsIgnoreCase("duel"))return Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();
         if(args.length==3&&args[0].equalsIgnoreCase("duel"))return modeIds;
         if(args.length==2&&args[0].equalsIgnoreCase("event"))return List.of("start","join","round","end");
@@ -542,7 +542,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
     }
     @EventHandler public void onJoin(PlayerJoinEvent e) {
         Player p=e.getPlayer();players.set(p.getUniqueId()+".last-name",p.getName());
-        if(!p.hasPlayedBefore()) { Location first=location("settings.selector-spawn"); if(first!=null)p.teleport(first); }\n        if(players.contains(p.getUniqueId()+".session.contents")) {
+        if(!p.hasPlayedBefore()) { Location first=location("settings.selector-spawn"); if(first!=null)p.teleport(first); Material sm=Material.matchMaterial(getConfig().getString("settings.selector-item.material","NETHER_STAR"));if(sm==null)sm=Material.NETHER_STAR;p.getInventory().setItem(Math.max(0,Math.min(8,getConfig().getInt("settings.selector-item.slot",4))),item(sm,SELECTOR_NAME,"&7Right-click to open AdPVP modes")); }\n        if(players.contains(p.getUniqueId()+".session.contents")) {
             Bukkit.getScheduler().runTaskLater(this,()->{if(p.isOnline())restore(p,true);},2L);
         }
         savePlayers();
