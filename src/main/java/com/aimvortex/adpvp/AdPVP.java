@@ -58,8 +58,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         String value=YamlConfiguration.loadConfiguration(new File(getDataFolder(),"messages.yml")).getString(key,"&cMissing message: "+key);
         sender.sendMessage(color("&6&lAdPVP &8» ")+color(value));
     }
-    private Location readLocation(String path) {
-        String raw=getConfig().getString(path);
+    private Location parseLocation(String raw) {
         if(raw==null || raw.isBlank()) return null;
         String[] a=raw.split(",");
         if(a.length<6) return null;
@@ -67,6 +66,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         try { return new Location(w,Double.parseDouble(a[1]),Double.parseDouble(a[2]),Double.parseDouble(a[3]),Float.parseFloat(a[4]),Float.parseFloat(a[5])); }
         catch(NumberFormatException ex){return null;}
     }
+    private Location readLocation(String path) { return parseLocation(getConfig().getString(path)); }
     private void writeLocation(String path,Location l) {
         getConfig().set(path,l.getWorld().getName()+","+l.getX()+","+l.getY()+","+l.getZ()+","+l.getYaw()+","+l.getPitch());
         saveConfig();
@@ -120,11 +120,14 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         players.set(base+"ender",p.getEnderChest().getContents());
         players.set(base+"level",p.getLevel()); players.set(base+"exp",p.getExp());
         players.set(base+"totalExp",p.getTotalExperience()); players.set(base+"gamemode",p.getGameMode().name());
+        Location at=p.getLocation();
+        players.set(base+"location",at.getWorld().getName()+","+at.getX()+","+at.getY()+","+at.getZ()+","+at.getYaw()+","+at.getPitch());
         savePlayers();
     }
     private void restore(Player p) {
         String base=p.getUniqueId().toString()+".survival.";
         if(!players.contains(base+"contents")) return;
+        Location returnLocation=parseLocation(players.getString(base+"location"));
         restoring.add(p.getUniqueId());
         p.getInventory().clear();
         p.getInventory().setStorageContents(readItems(players.getList(base+"contents"),36));
@@ -135,7 +138,9 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         p.setTotalExperience(players.getInt(base+"totalExp"));
         try{p.setGameMode(GameMode.valueOf(players.getString(base+"gamemode","SURVIVAL")));}catch(Exception ignored){}
         players.set(base,null); players.set(p.getUniqueId()+".active",null); active.remove(p.getUniqueId());
-        savePlayers(); Bukkit.getScheduler().runTaskLater(this,()->restoring.remove(p.getUniqueId()),1L);
+        savePlayers();
+        if(returnLocation!=null) p.teleport(returnLocation);
+        Bukkit.getScheduler().runTaskLater(this,()->restoring.remove(p.getUniqueId()),1L);
     }
     private ItemStack[] readItems(List<?> list,int size) {
         ItemStack[] out=new ItemStack[size]; if(list==null)return out;
@@ -156,7 +161,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         if(!modeIds.contains(mode)){msg(p,"mode-missing");return;}
         if(!active.containsKey(p.getUniqueId())) snapshot(p);
         active.put(p.getUniqueId(),mode); players.set(p.getUniqueId()+".active",mode); savePlayers();
-        p.getInventory().clear(); p.getEnderChest(); applyKit(p,mode);
+        p.getInventory().clear(); applyKit(p,mode);
         Location spawn=readLocation(modePath(mode)+".spawn1");
         if(spawn==null) spawn=readLocation("settings.selector-spawn");
         if(spawn!=null)p.teleport(spawn);
@@ -164,8 +169,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
     }
     private void leaveMode(Player p,boolean quiet) {
         if(!active.containsKey(p.getUniqueId()))return;
-        restore(p); p.getInventory().clear(); selectorItem(p);
-        Location loc=readLocation("settings.selector-spawn"); if(loc!=null)p.teleport(loc);
+        restore(p);
         if(!quiet)p.sendMessage(color("&6&lAdPVP &8» &aReturned to Survival."));
     }
     private void saveKit(Player p,String mode) {
@@ -250,8 +254,8 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         Player p=e.getPlayer(); if(active.containsKey(p.getUniqueId())&&getConfig().getBoolean("settings.restore-survival-on-quit",true))leaveMode(p,true);
     }
     @EventHandler public void onJoin(PlayerJoinEvent e) {
-        Player p=e.getPlayer(); if(active.containsKey(p.getUniqueId())){active.remove(p.getUniqueId());restore(p);}
-        Bukkit.getScheduler().runTaskLater(this,()->{if(!active.containsKey(p.getUniqueId()))selectorItem(p);},2L);
+        Player p=e.getPlayer();
+        if(active.containsKey(p.getUniqueId())) { active.remove(p.getUniqueId()); restore(p); }
     }
     @EventHandler public void onDrop(PlayerDropItemEvent e) {
         if(active.containsKey(e.getPlayer().getUniqueId())&&e.getItemDrop().getItemStack().getType()==Material.NETHER_STAR)e.setCancelled(true);
