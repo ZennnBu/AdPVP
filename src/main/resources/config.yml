@@ -1,0 +1,13 @@
+settings:
+  selector-spawn: null
+  selector-item:
+    material: NETHER_STAR
+    name: '&6&lAdPVP &8| &fModes'
+    slot: 4
+  protect-selector-inventory: true
+  restore-survival-on-quit: true
+gui:
+  title: '&0&lAdPVP &8» &6Modes'
+  admin-title: '&0&lAdPVP &8» &6Admin'
+  kit-title: '&0&lKit Editor &8» &6%mode%'
+  filler: BLACK_STAINED_GLASS_PANE
