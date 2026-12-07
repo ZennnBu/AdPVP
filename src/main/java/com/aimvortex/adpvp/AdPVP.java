@@ -150,6 +150,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         p.openInventory(inv);
     }
     private void openKitEditor(Player p,String mode) {
+        if(matches.containsKey(p.getUniqueId())||spectators.containsKey(p.getUniqueId())){tell(p,"&cYou cannot edit kits during a match or while spectating.");return;}
         Inventory inv=Bukkit.createInventory(null,54,KIT_PREFIX+mode.toUpperCase(Locale.ROOT));
         String base=p.getUniqueId()+".kits."+mode;
         ItemStack[] contents=players.contains(base+".contents")?readItems(players.getList(base+".contents"),36):new ItemStack[36];
@@ -443,6 +444,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         if(sub.equals("kit")) {
             if(!player(sender))return true;Player p=(Player)sender;String mode=active.get(p.getUniqueId());
             if(mode==null){tell(p,"&cJoin a mode first.");return true;}
+            if(matches.containsKey(p.getUniqueId())||spectators.containsKey(p.getUniqueId())){tell(p,"&cYou cannot edit kits during a match or while spectating.");return true;}
             if(args.length>1&&args[1].equalsIgnoreCase("reset")){players.set(p.getUniqueId()+".kits."+mode,null);savePlayers();applyKit(p,mode);tell(p,"&eYour kit was reset to default.");}
             else openKitEditor(p,mode);
             return true;
