@@ -1,0 +1,16 @@
+name: AdPVP
+version: 1.0.0
+main: com.aimvortex.adpvp.AdPVP
+api-version: '1.21'
+author: Zennbu
+commands:
+  adpvp:
+    description: AdPVP selector and administration
+    usage: /adpvp [gui|admin|<mode> setspawn1|setspawn2]
+    aliases: [pvp]
+  advocate:
+    description: Set the main AdPVP selector spawn
+    usage: /advocate setspawn
+permissions:
+  adpvp.admin:
+    default: op
