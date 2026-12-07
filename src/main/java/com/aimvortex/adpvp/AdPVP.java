@@ -324,10 +324,13 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
     }
     private void updateResult(UUID winner,UUID loser) {
         String w=winner.toString(),l=loser.toString();
+        int winnerElo=players.getInt(w+".stats.elo",1000), loserElo=players.getInt(l+".stats.elo",1000);
+        double expectedWinner=1.0/(1.0+Math.pow(10.0,(loserElo-winnerElo)/400.0));
+        int change=(int)Math.round(32.0*(1.0-expectedWinner));
         players.set(w+".stats.wins",players.getInt(w+".stats.wins")+1);
         players.set(l+".stats.losses",players.getInt(l+".stats.losses")+1);
-        players.set(w+".stats.elo",Math.max(0,players.getInt(w+".stats.elo",1000)+25));
-        players.set(l+".stats.elo",Math.max(0,players.getInt(l+".stats.elo",1000)-20));
+        players.set(w+".stats.elo",winnerElo+change);
+        players.set(l+".stats.elo",Math.max(0,loserElo-change));
         savePlayers();
     }
     private void leave(Player p,boolean quiet) {
@@ -363,7 +366,9 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         String id=p.getUniqueId().toString();
         tell(p,"&6&lYOUR RANKED PROFILE");
         tell(p,"&fELO: &6"+players.getInt(id+".stats.elo",1000)+" &8| &fWins: &a"+players.getInt(id+".stats.wins")+" &8| &fLosses: &c"+players.getInt(id+".stats.losses"));
-        tell(p,"&7K/D tracking is match based; ranked win/loss records persist between restarts.");
+        int kills=players.getInt(id+".stats.kills"),deaths=players.getInt(id+".stats.deaths");
+        double kd=deaths==0?kills:(double)kills/deaths;
+        tell(p,"&fKills: &a"+kills+" &8| &fDeaths: &c"+deaths+" &8| &fK/D: &e"+String.format(Locale.US,"%.2f",kd));
     }
     private void leaderboard(Player p) {
         List<String> ids=new ArrayList<>(players.getKeys(false));
@@ -429,6 +434,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         String sub=args[0].toLowerCase(Locale.ROOT);
         if(sub.equals("admin")){if(player(sender)&&admin(sender))openAdmin((Player)sender);return true;}
         if(sub.equals("leave")){if(player(sender))leave((Player)sender,false);return true;}
+        if(sub.equals("spawn")){if(player(sender)){Location l=location("settings.selector-spawn");if(l==null)tell(sender,"&cSelector spawn is not set.");else ((Player)sender).teleport(l);}return true;}
         if(sub.equals("accept")){if(player(sender))accept((Player)sender);return true;}
         if(sub.equals("stats")){if(player(sender))stats((Player)sender);return true;}
         if(sub.equals("top")||sub.equals("leaderboard")){if(player(sender))leaderboard((Player)sender);return true;}
@@ -458,11 +464,11 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
             setLocation(modePath(mode)+"."+point,p.getLocation());tell(p,"&aSaved "+point+" for "+mode+".");return true;
         }
         if(modeIds.contains(sub)){if(player(sender))queue((Player)sender,sub);return true;}
-        tell(sender,"&c/adpvp gui|admin|<mode>|duel|accept|leave|kit|stats|top|spectate|event|pvp|selector");
+        tell(sender,"&c/adpvp gui|admin|spawn|<mode>|duel|accept|leave|kit|stats|top|spectate|event|pvp|selector");
         return true;
     }
     @Override public List<String> onTabComplete(CommandSender sender,Command command,String alias,String[] args) {
-        if(args.length==1)return List.of("gui","admin","axe","sword","crystal","uhc","boxing","mace","spear","duel","accept","leave","kit","stats","top","spectate","event","pvp","selector");
+        if(args.length==1)return List.of("gui","admin","spawn","axe","sword","crystal","uhc","boxing","mace","spear","duel","accept","leave","kit","stats","top","spectate","event","pvp","selector");
         if(args.length==2&&args[0].equalsIgnoreCase("duel"))return Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();
         if(args.length==3&&args[0].equalsIgnoreCase("duel"))return modeIds;
         if(args.length==2&&args[0].equalsIgnoreCase("event"))return List.of("start","join","round","end");
@@ -487,6 +493,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
             }return;
         }
         if(title.startsWith(KIT_PREFIX)) {
+            if(getConfig().getBoolean("settings.protect-selector-inventory",true) && (isSelector(e.getCurrentItem())||isSelector(e.getCursor()))){e.setCancelled(true);return;}
             if(raw<0){e.setCancelled(true);return;}
             if(raw>=54){if(e.isShiftClick())e.setCancelled(true);return;}
             if(raw==49||raw==50||raw==52){e.setCancelled(true);return;}
@@ -498,7 +505,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
     @EventHandler public void onInventoryDrag(InventoryDragEvent e) {
         String title=e.getView().getTitle();
         if(title.equals(MODE_TITLE)||title.equals(ADMIN_TITLE)){e.setCancelled(true);return;}
-        if(title.startsWith(KIT_PREFIX))for(int slot:e.getRawSlots())if(slot>=45&&slot<=53){e.setCancelled(true);return;}
+        if(title.startsWith(KIT_PREFIX))for(int slot:e.getRawSlots())if(slot>=36&&slot<=53){e.setCancelled(true);return;}
     }
     @EventHandler public void onInteract(PlayerInteractEvent e) {
         ItemStack it=e.getItem();if(it==null||!it.hasItemMeta()||!it.getItemMeta().hasDisplayName())return;
