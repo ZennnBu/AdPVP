@@ -1,0 +1,29 @@
+modes:
+  axe:
+    display: '&6&lAxe PvP'
+    icon: IRON_AXE
+    description: '&7Classic axe practice'
+  sword:
+    display: '&f&lSword PvP'
+    icon: IRON_SWORD
+    description: '&7Classic sword practice'
+  crystal:
+    display: '&d&lCrystal PvP'
+    icon: END_CRYSTAL
+    description: '&7Crystal practice'
+  uhc:
+    display: '&e&lUHC'
+    icon: GOLDEN_APPLE
+    description: '&7UHC practice'
+  boxing:
+    display: '&b&lBoxing'
+    icon: LEATHER_CHESTPLATE
+    description: '&7Boxing practice'
+  mace:
+    display: '&6&lMace PvP'
+    icon: MACE
+    description: '&7Mace practice'
+  spear:
+    display: '&f&lSpear PvP'
+    icon: TRIDENT
+    description: '&7Spear practice'
