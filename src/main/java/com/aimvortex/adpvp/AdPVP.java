@@ -1,12 +1,12 @@
 package com.aimvortex.adpvp;
 
 import org.bukkit.*;
+import org.bukkit.attribute.Attribute;
 import org.bukkit.command.*;
-import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.*;
-import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.entity.*;
 import org.bukkit.event.inventory.*;
 import org.bukkit.event.player.*;
 import org.bukkit.inventory.*;
@@ -17,28 +17,47 @@ import java.io.File;
 import java.io.IOException;
 import java.util.*;
 
-public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor {
-    private YamlConfiguration modes, players;
-    private File modesFile, playersFile;
-    private final Map<UUID,String> active = new HashMap<>();
-    private final Map<UUID,String> editing = new HashMap<>();
-    private final Set<UUID> restoring = new HashSet<>();
+public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
+    private static final String PREFIX = "§6§lAdPVP §8» §r";
+    private static final String MODE_TITLE = "§0§lAdPVP §8» §6Modes";
+    private static final String ADMIN_TITLE = "§0§lAdPVP §8» §6Control";
+    private static final String KIT_PREFIX = "§0§lKit Editor §8» §6";
+    private static final String SELECTOR_NAME = "§6§lAdPVP §8| §fModes";
     private final List<String> modeIds = List.of("axe","sword","crystal","uhc","boxing","mace","spear");
-    private static final String SELECTOR = "§6§lAdPVP §8| §fModes";
-    private static final String MODE_GUI = "§0§lAdPVP §8» §6Modes";
-    private static final String ADMIN_GUI = "§0§lAdPVP §8» §6Admin";
+    private final Map<UUID,String> active = new HashMap<>();
+    private final Map<String,Deque<UUID>> queues = new HashMap<>();
+    private final Map<UUID,Match> matches = new HashMap<>();
+    private final Map<UUID,Challenge> challenges = new HashMap<>();
+    private final Map<UUID,UUID> spectators = new HashMap<>();
+    private final Map<UUID,UUID> lastHit = new HashMap<>();
+    private final Set<UUID> restoring = new HashSet<>();
+    private YamlConfiguration players;
+    private File playersFile;
+    private boolean openWorldPvp = true;
+    private String eventMode = null;
+    private final LinkedHashSet<UUID> eventPlayers = new LinkedHashSet<>();
+
+    private static final class Match {
+        final UUID a, b;
+        final String mode;
+        int hitsA, hitsB;
+        Match(UUID a, UUID b, String mode) { this.a=a; this.b=b; this.mode=mode; }
+        UUID opponent(UUID id) { return a.equals(id) ? b : a; }
+        boolean contains(UUID id) { return a.equals(id)||b.equals(id); }
+    }
+    private record Challenge(UUID from, String mode, long created) {}
 
     @Override public void onEnable() {
         saveDefaultConfig();
         saveResource("modes.yml", false);
         saveResource("messages.yml", false);
-        modesFile = new File(getDataFolder(),"modes.yml");
-        playersFile = new File(getDataFolder(),"players.yml");
-        modes = YamlConfiguration.loadConfiguration(modesFile);
+        playersFile = new File(getDataFolder(), "players.yml");
         players = YamlConfiguration.loadConfiguration(playersFile);
+        openWorldPvp = getConfig().getBoolean("settings.open-world-pvp", true);
         Objects.requireNonNull(getCommand("adpvp")).setExecutor(this);
+        Objects.requireNonNull(getCommand("adpvp")).setTabCompleter(this);
         Objects.requireNonNull(getCommand("advocate")).setExecutor(this);
-        getServer().getPluginManager().registerEvents(this,this);
+        getServer().getPluginManager().registerEvents(this, this);
         for (String key : players.getKeys(false)) {
             try {
                 UUID id=UUID.fromString(key);
@@ -46,258 +65,483 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
                 if (mode!=null && modeIds.contains(mode)) active.put(id,mode);
             } catch (IllegalArgumentException ignored) {}
         }
-        getLogger().info("AdPVP enabled with "+modeIds.size()+" modes.");
+        getLogger().info("AdPVP ready: queues, duels, ranked stats and seven practice modes loaded.");
     }
+
     @Override public void onDisable() {
-        for (Player p : Bukkit.getOnlinePlayers()) if (active.containsKey(p.getUniqueId())) leaveMode(p,true);
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            if (active.containsKey(p.getUniqueId())) restore(p, true);
+        }
         savePlayers();
     }
 
-    private String color(String s) { return ChatColor.translateAlternateColorCodes('&',s==null?"":s); }
-    private void msg(CommandSender sender,String key) {
-        String value=YamlConfiguration.loadConfiguration(new File(getDataFolder(),"messages.yml")).getString(key,"&cMissing message: "+key);
-        sender.sendMessage(color("&6&lAdPVP &8» ")+color(value));
+    private String c(String value) { return ChatColor.translateAlternateColorCodes('&', value==null?"":value); }
+    private void tell(CommandSender s,String text) { s.sendMessage(PREFIX+c(text)); }
+    private boolean admin(CommandSender s) {
+        if (s.hasPermission("adpvp.admin")) return true;
+        tell(s,"&cYou do not have permission."); return false;
     }
-    private Location parseLocation(String raw) {
-        if(raw==null || raw.isBlank()) return null;
-        String[] a=raw.split(",");
-        if(a.length<6) return null;
-        World w=Bukkit.getWorld(a[0]); if(w==null) return null;
-        try { return new Location(w,Double.parseDouble(a[1]),Double.parseDouble(a[2]),Double.parseDouble(a[3]),Float.parseFloat(a[4]),Float.parseFloat(a[5])); }
+    private boolean player(CommandSender s) {
+        if (s instanceof Player) return true;
+        tell(s,"&cThis command can only be used in-game."); return false;
+    }
+    private String modePath(String mode) { return "modes."+mode; }
+    private String modeName(String mode) {
+        YamlConfiguration m=YamlConfiguration.loadConfiguration(new File(getDataFolder(),"modes.yml"));
+        return c(m.getString(modePath(mode)+".display","&6"+mode));
+    }
+    private Location location(String path) {
+        String raw=getConfig().getString(path);
+        if(raw==null||raw.isBlank()||raw.equalsIgnoreCase("null"))return null;
+        String[] p=raw.split(",");
+        if(p.length<6)return null;
+        World w=Bukkit.getWorld(p[0]); if(w==null)return null;
+        try { return new Location(w,Double.parseDouble(p[1]),Double.parseDouble(p[2]),Double.parseDouble(p[3]),Float.parseFloat(p[4]),Float.parseFloat(p[5])); }
         catch(NumberFormatException ex){return null;}
     }
-    private Location readLocation(String path) { return parseLocation(getConfig().getString(path)); }
-    private void writeLocation(String path,Location l) {
+    private void setLocation(String path,Location l) {
         getConfig().set(path,l.getWorld().getName()+","+l.getX()+","+l.getY()+","+l.getZ()+","+l.getYaw()+","+l.getPitch());
         saveConfig();
     }
-    private String modePath(String mode) { return "modes."+mode; }
-    private String modeName(String mode) { return color(modes.getString(modePath(mode)+".display",mode)); }
-    private ItemStack named(Material material,String name,String lore) {
-        ItemStack item=new ItemStack(material); ItemMeta meta=item.getItemMeta();
-        meta.setDisplayName(color(name));
-        if(lore!=null) meta.setLore(Arrays.stream(lore.split("\\n")).map(this::color).toList());
-        item.setItemMeta(meta); return item;
+    private void savePlayers() {
+        try { players.save(playersFile); }
+        catch(IOException ex){getLogger().severe("Could not save players.yml: "+ex.getMessage());}
     }
-    private void selectorItem(Player p) {
-        Material mat=Material.matchMaterial(getConfig().getString("settings.selector-item.material","NETHER_STAR"));
-        if(mat==null) mat=Material.NETHER_STAR;
-        ItemStack item=named(mat,getConfig().getString("settings.selector-item.name","&6&lAdPVP &8| &fModes"),"&7Right-click to select a mode");
-        int slot=Math.max(0,Math.min(8,getConfig().getInt("settings.selector-item.slot",4)));
-        p.getInventory().setItem(slot,item);
+    private ItemStack item(Material material,String name,String... lore) {
+        ItemStack stack=new ItemStack(material);
+        ItemMeta meta=stack.getItemMeta();
+        meta.setDisplayName(c(name));
+        if(lore.length>0) meta.setLore(Arrays.stream(lore).map(this::c).toList());
+        stack.setItemMeta(meta); return stack;
+    }
+    private void fill(Inventory inv) {
+        Material m=Material.matchMaterial(getConfig().getString("gui.filler","BLACK_STAINED_GLASS_PANE"));
+        if(m==null)m=Material.BLACK_STAINED_GLASS_PANE;
+        ItemStack pane=item(m," ");
+        for(int i=0;i<inv.getSize();i++)inv.setItem(i,pane);
     }
     private void openModes(Player p) {
-        Inventory inv=Bukkit.createInventory(null,27,MODE_GUI);
-        fill(inv);
+        Inventory inv=Bukkit.createInventory(null,27,MODE_TITLE); fill(inv);
         int[] slots={10,11,12,13,14,15,16};
-        for(int i=0;i<modeIds.size();i++){
-            String id=modeIds.get(i); Material mat=Material.matchMaterial(modes.getString(modePath(id)+".icon","PAPER"));
-            if(mat==null) mat=Material.PAPER;
-            inv.setItem(slots[i],named(mat,modes.getString(modePath(id)+".display","&6"+id),modes.getString(modePath(id)+".description","&7Select mode")+"\n&fClick to join"));
+        Material[] fallback={Material.IRON_AXE,Material.IRON_SWORD,Material.END_CRYSTAL,Material.GOLDEN_APPLE,Material.LEATHER_CHESTPLATE,Material.MACE,Material.TRIDENT};
+        for(int i=0;i<modeIds.size();i++) {
+            String id=modeIds.get(i);
+            Material mat=Material.matchMaterial(modeConfig(id,"icon",fallback[i].name()));
+            if(mat==null)mat=fallback[i];
+            inv.setItem(slots[i],item(mat,modeConfig(id,"display","&6"+id),modeConfig(id,"description","&7Practice mode"),"&8Click to join matchmaking"));
         }
-        inv.setItem(22,named(Material.BOOK,"&f&lYour Kit","&7Edit the kit for your active mode"));
+        inv.setItem(22,item(Material.BOOK,"&f&lYour Kit","&7Edit your personal kit for the current mode"));
+        inv.setItem(26,item(Material.GOLD_INGOT,"&6&lStatistics","&7Click to view your ranked stats"));
+        p.openInventory(inv);
+    }
+    private String modeConfig(String id,String key,String def) {
+        return YamlConfiguration.loadConfiguration(new File(getDataFolder(),"modes.yml")).getString(modePath(id)+"."+key,def);
+    }
+    private void openAdmin(Player p) {
+        Inventory inv=Bukkit.createInventory(null,36,ADMIN_TITLE); fill(inv);
+        inv.setItem(10,item(Material.COMPASS,"&6Selector Spawn","&7Set to your current location"));
+        inv.setItem(12,item(Material.IRON_SWORD,"&6Arena Spawns","&7Use /adpvp <mode> setspawn1|setspawn2"));
+        inv.setItem(14,item(Material.REDSTONE_TORCH,"&6Open-World PvP: "+(openWorldPvp?"&aON":"&cOFF"),"&7Click to toggle non-match PvP"));
+        inv.setItem(16,item(Material.CLOCK,"&6Tournament / Event","&7Use /adpvp event start <mode>"));
+        inv.setItem(22,item(Material.BOOK,"&fReload Config","&7Reload config and mode definitions"));
+        inv.setItem(31,item(Material.BARRIER,"&cClose"));
         p.openInventory(inv);
     }
     private void openKitEditor(Player p,String mode) {
-        String title="§0§lKit Editor §8» §6"+mode.toUpperCase(Locale.ROOT);
-        Inventory inv=Bukkit.createInventory(null,54,title);
-        String key=p.getUniqueId()+".kits."+mode;
-        ItemStack[] contents=players.contains(key+".contents")?readItems(players.getList(key+".contents"),36):p.getInventory().getStorageContents();
-        ItemStack[] armor=players.contains(key+".armor")?readItems(players.getList(key+".armor"),4):p.getInventory().getArmorContents();
-        for(int i=0;i<36;i++) if(contents[i]!=null) inv.setItem(i,contents[i]);
-        for(int i=0;i<4;i++) if(armor[i]!=null) inv.setItem(45+i,armor[i]);
-        inv.setItem(49,named(Material.PAPER,"&fArmor slots","&7Slots 46-49 are helmet, chestplate, leggings, boots"));
-        inv.setItem(53,named(Material.LIME_DYE,"&a&lSAVE KIT","&7Click to save your personal "+mode+" kit"));
+        Inventory inv=Bukkit.createInventory(null,54,KIT_PREFIX+mode.toUpperCase(Locale.ROOT));
+        String base=p.getUniqueId()+".kits."+mode;
+        ItemStack[] contents=players.contains(base+".contents")?readItems(players.getList(base+".contents"),36):new ItemStack[36];
+        ItemStack[] armor=players.contains(base+".armor")?readItems(players.getList(base+".armor"),4):new ItemStack[4];
+        for(int i=0;i<36;i++)if(contents[i]!=null)inv.setItem(i,contents[i]);
+        for(int i=0;i<4;i++)if(armor[i]!=null)inv.setItem(45+i,armor[i]);
+        inv.setItem(49,item(Material.PAPER,"&fArmor Slots","&7Helmet, chestplate, leggings, boots"));
+        inv.setItem(51,item(Material.REDSTONE,"&cReset to Default","&7Remove your custom kit"));
+        inv.setItem(53,item(Material.LIME_DYE,"&a&lSAVE KIT","&7Save this mode's personal kit"));
         p.openInventory(inv);
     }
-    private void saveKitFromEditor(Player p,Inventory inv,String mode) {
-        ItemStack[] contents=new ItemStack[36];
-        for(int i=0;i<36;i++) contents[i]=inv.getItem(i);
-        ItemStack[] armor=new ItemStack[4];
-        for(int i=0;i<4;i++) armor[i]=inv.getItem(45+i);
+    private void saveKitEditor(Player p,Inventory inv,String mode) {
         String path=p.getUniqueId()+".kits."+mode;
-        players.set(path+".contents",contents);
-        players.set(path+".armor",armor);
-        savePlayers();
-        p.sendMessage(color("&6&lAdPVP &8» &a"+mode+" kit saved."));
+        ItemStack[] contents=new ItemStack[36], armor=new ItemStack[4];
+        for(int i=0;i<36;i++)contents[i]=inv.getItem(i);
+        for(int i=0;i<4;i++)armor[i]=inv.getItem(45+i);
+        players.set(path+".contents",contents); players.set(path+".armor",armor); savePlayers();
+        tell(p,"&a"+mode+" kit saved.");
     }
-    private void openAdmin(Player p) {
-        Inventory inv=Bukkit.createInventory(null,27,ADMIN_GUI); fill(inv);
-        inv.setItem(11,named(Material.COMPASS,"&6Set Selector Spawn","&7Save your current location"));
-        inv.setItem(13,named(Material.IRON_SWORD,"&6Mode Spawn 1","&7Choose a mode in chat after clicking"));
-        inv.setItem(15,named(Material.SHIELD,"&6Mode Spawn 2","&7Choose a mode in chat after clicking"));
-        p.openInventory(inv);
+    private ItemStack[] readItems(List<?> list,int size) {
+        ItemStack[] out=new ItemStack[size]; if(list==null)return out;
+        for(int i=0;i<Math.min(size,list.size());i++)if(list.get(i) instanceof ItemStack stack)out[i]=stack;
+        return out;
     }
-    private void fill(Inventory inv) {
-        Material mat=Material.matchMaterial(getConfig().getString("gui.filler","BLACK_STAINED_GLASS_PANE"));
-        if(mat==null) mat=Material.BLACK_STAINED_GLASS_PANE;
-        ItemStack pane=named(mat," ","");
-        for(int i=0;i<inv.getSize();i++) inv.setItem(i,pane);
-    }
-    private void savePlayers(){ try{players.save(playersFile);}catch(IOException e){getLogger().severe("Could not save players.yml: "+e.getMessage());} }
     private void snapshot(Player p) {
-        String base=p.getUniqueId().toString()+".survival.";
+        String base=p.getUniqueId()+".session.";
         players.set(base+"contents",p.getInventory().getStorageContents());
         players.set(base+"armor",p.getInventory().getArmorContents());
         players.set(base+"offhand",p.getInventory().getItemInOffHand());
         players.set(base+"ender",p.getEnderChest().getContents());
         players.set(base+"level",p.getLevel()); players.set(base+"exp",p.getExp());
         players.set(base+"totalExp",p.getTotalExperience()); players.set(base+"gamemode",p.getGameMode().name());
-        Location at=p.getLocation();
-        players.set(base+"location",at.getWorld().getName()+","+at.getX()+","+at.getY()+","+at.getZ()+","+at.getYaw()+","+at.getPitch());
+        players.set(base+"health",p.getHealth()); players.set(base+"food",p.getFoodLevel());
+        players.set(base+"saturation",p.getSaturation());
+        Location l=p.getLocation();
+        players.set(base+"location",l.getWorld().getName()+","+l.getX()+","+l.getY()+","+l.getZ()+","+l.getYaw()+","+l.getPitch());
+        players.set(p.getUniqueId()+".active","session");
         savePlayers();
     }
-    private void restore(Player p) {
-        String base=p.getUniqueId().toString()+".survival.";
-        if(!players.contains(base+"contents")) return;
-        Location returnLocation=parseLocation(players.getString(base+"location"));
-        restoring.add(p.getUniqueId());
+    private void restore(Player p,boolean quiet) {
+        UUID id=p.getUniqueId(); String base=id+".session.";
+        if(!players.contains(base+"contents")) { active.remove(id); players.set(id+".active",null); savePlayers(); return; }
+        restoring.add(id);
+        p.closeInventory();
         p.getInventory().clear();
         p.getInventory().setStorageContents(readItems(players.getList(base+"contents"),36));
         p.getInventory().setArmorContents(readItems(players.getList(base+"armor"),4));
-        p.getInventory().setItemInOffHand((ItemStack)players.get(base+"offhand"));
+        Object off=players.get(base+"offhand"); p.getInventory().setItemInOffHand(off instanceof ItemStack s?s:null);
         p.getEnderChest().setContents(readItems(players.getList(base+"ender"),27));
         p.setLevel(players.getInt(base+"level")); p.setExp((float)players.getDouble(base+"exp"));
         p.setTotalExperience(players.getInt(base+"totalExp"));
-        try{p.setGameMode(GameMode.valueOf(players.getString(base+"gamemode","SURVIVAL")));}catch(Exception ignored){}
-        players.set(base,null); players.set(p.getUniqueId()+".active",null); active.remove(p.getUniqueId());
+        p.setFoodLevel(players.getInt(base+"food",20)); p.setSaturation((float)players.getDouble(base+"saturation",5));
+        try { p.setGameMode(GameMode.valueOf(players.getString(base+"gamemode","SURVIVAL"))); } catch(Exception ignored){}
+        double health=players.getDouble(base+"health",20);
+        double max=Objects.requireNonNull(p.getAttribute(Attribute.MAX_HEALTH)).getValue();
+        p.setHealth(Math.max(1,Math.min(health,max)));
+        String raw=players.getString(base+"location");
+        players.set(id+".session",null); players.set(id+".active",null); active.remove(id);
         savePlayers();
-        if(returnLocation!=null) p.teleport(returnLocation);
-        Bukkit.getScheduler().runTaskLater(this,()->restoring.remove(p.getUniqueId()),1L);
+        Location back=parseLocation(raw);
+        if(back!=null)p.teleport(back);
+        if(!quiet)tell(p,"&aReturned to your original inventory and location.");
+        Bukkit.getScheduler().runTaskLater(this,()->restoring.remove(id),2L);
     }
-    private ItemStack[] readItems(List<?> list,int size) {
-        ItemStack[] out=new ItemStack[size]; if(list==null)return out;
-        for(int i=0;i<Math.min(size,list.size());i++) if(list.get(i) instanceof ItemStack item) out[i]=item;
-        return out;
+    private Location parseLocation(String raw) {
+        if(raw==null)return null; String[] a=raw.split(",");
+        if(a.length<6)return null; World w=Bukkit.getWorld(a[0]); if(w==null)return null;
+        try{return new Location(w,Double.parseDouble(a[1]),Double.parseDouble(a[2]),Double.parseDouble(a[3]),Float.parseFloat(a[4]),Float.parseFloat(a[5]));}
+        catch(Exception ex){return null;}
+    }
+    private void enterSession(Player p,String mode) {
+        UUID id=p.getUniqueId();
+        if(!active.containsKey(id))snapshot(p);
+        active.put(id,mode); players.set(id+".active",mode); savePlayers();
+        p.closeInventory(); p.getInventory().clear(); p.getInventory().setArmorContents(new ItemStack[4]);
+        p.getEnderChest().clear(); p.setLevel(0); p.setExp(0); p.setTotalExperience(0);
+        p.setGameMode(GameMode.SURVIVAL); p.setHealth(Objects.requireNonNull(p.getAttribute(Attribute.MAX_HEALTH)).getValue());
+        p.setFoodLevel(20); p.setSaturation(20);
     }
     private void applyKit(Player p,String mode) {
-        String path=p.getUniqueId()+".kits."+mode;
-        if(players.contains(path+".contents")) {
-            p.getInventory().setStorageContents(readItems(players.getList(path+".contents"),36));
-            p.getInventory().setArmorContents(readItems(players.getList(path+".armor"),4));
+        String base=p.getUniqueId()+".kits."+mode;
+        if(players.contains(base+".contents")) {
+            p.getInventory().setStorageContents(readItems(players.getList(base+".contents"),36));
+            p.getInventory().setArmorContents(readItems(players.getList(base+".armor"),4));
             return;
         }
         p.getInventory().clear(); p.getInventory().setArmorContents(new ItemStack[4]);
-        p.sendMessage(color("&eNo saved kit for this mode yet. Set up your inventory, then use /adpvp kit save."));
+        switch(mode) {
+            case "axe" -> {p.getInventory().addItem(new ItemStack(Material.IRON_AXE),new ItemStack(Material.SHIELD),new ItemStack(Material.COOKED_BEEF,16));p.getInventory().setHelmet(new ItemStack(Material.IRON_HELMET));p.getInventory().setChestplate(new ItemStack(Material.IRON_CHESTPLATE));p.getInventory().setLeggings(new ItemStack(Material.IRON_LEGGINGS));p.getInventory().setBoots(new ItemStack(Material.IRON_BOOTS));}
+            case "sword" -> {p.getInventory().addItem(new ItemStack(Material.IRON_SWORD),new ItemStack(Material.GOLDEN_APPLE,3),new ItemStack(Material.COOKED_BEEF,16));p.getInventory().setHelmet(new ItemStack(Material.IRON_HELMET));p.getInventory().setChestplate(new ItemStack(Material.IRON_CHESTPLATE));p.getInventory().setLeggings(new ItemStack(Material.IRON_LEGGINGS));p.getInventory().setBoots(new ItemStack(Material.IRON_BOOTS));}
+            case "crystal" -> {p.getInventory().addItem(new ItemStack(Material.OBSIDIAN,64),new ItemStack(Material.END_CRYSTAL,64),new ItemStack(Material.TOTEM_OF_UNDYING),new ItemStack(Material.NETHERITE_SWORD),new ItemStack(Material.END_ROD));}
+            case "uhc" -> {p.getInventory().addItem(new ItemStack(Material.DIAMOND_SWORD),new ItemStack(Material.BOW),new ItemStack(Material.ARROW,32),new ItemStack(Material.GOLDEN_APPLE,6),new ItemStack(Material.COBBLESTONE,64),new ItemStack(Material.COOKED_BEEF,16));p.getInventory().setHelmet(new ItemStack(Material.DIAMOND_HELMET));p.getInventory().setChestplate(new ItemStack(Material.DIAMOND_CHESTPLATE));p.getInventory().setLeggings(new ItemStack(Material.DIAMOND_LEGGINGS));p.getInventory().setBoots(new ItemStack(Material.DIAMOND_BOOTS));}
+            case "boxing" -> {p.getInventory().addItem(new ItemStack(Material.STICK));p.getInventory().setHelmet(new ItemStack(Material.LEATHER_HELMET));p.getInventory().setChestplate(new ItemStack(Material.LEATHER_CHESTPLATE));p.getInventory().setLeggings(new ItemStack(Material.LEATHER_LEGGINGS));p.getInventory().setBoots(new ItemStack(Material.LEATHER_BOOTS));}
+            case "mace" -> {p.getInventory().addItem(new ItemStack(Material.MACE),new ItemStack(Material.WIND_CHARGE,16),new ItemStack(Material.ELYTRA));}
+            case "spear" -> {p.getInventory().addItem(new ItemStack(Material.TRIDENT),new ItemStack(Material.SHIELD),new ItemStack(Material.COOKED_BEEF,16));}
+        }
     }
-    private void joinMode(Player p,String mode) {
-        if(!modeIds.contains(mode)){msg(p,"mode-missing");return;}
-        if(!active.containsKey(p.getUniqueId())) snapshot(p);
-        active.put(p.getUniqueId(),mode); players.set(p.getUniqueId()+".active",mode); savePlayers();
-        p.getInventory().clear();
-        p.getEnderChest().clear();
-        p.setLevel(0); p.setExp(0.0f); p.setTotalExperience(0);
-        applyKit(p,mode);
-        Location spawn=readLocation(modePath(mode)+".spawn1");
-        if(spawn==null) spawn=readLocation("settings.selector-spawn");
-        if(spawn!=null)p.teleport(spawn);
-        p.sendMessage(color("&6&lAdPVP &8» &aJoined "+modeName(mode)));
+    private void queue(Player p,String mode) {
+        if(!modeIds.contains(mode)){tell(p,"&cUnknown mode.");return;}
+        if(matches.containsKey(p.getUniqueId())){tell(p,"&cYou are already in a match.");return;}
+        if(active.containsKey(p.getUniqueId())){tell(p,"&cLeave your current session first with /adpvp leave.");return;}
+        Location one=location(modePath(mode)+".spawn1"),two=location(modePath(mode)+".spawn2");
+        if(one==null||two==null){tell(p,"&cArena not configured. An admin must set both spawn points for "+mode+".");return;}
+        enterSession(p,mode);
+        Deque<UUID> q=queues.computeIfAbsent(mode,k->new ArrayDeque<>());
+        q.remove(p.getUniqueId()); q.addLast(p.getUniqueId());
+        tell(p,"&eQueued for "+modeName(mode)+"&e. Waiting for an opponent... &7(/adpvp leave to cancel)");
+        p.playSound(p.getLocation(),Sound.UI_BUTTON_CLICK,0.8f,1.2f);
+        matchNext(mode);
     }
-    private void leaveMode(Player p,boolean quiet) {
-        if(!active.containsKey(p.getUniqueId()))return;
-        restore(p);
-        if(!quiet)p.sendMessage(color("&6&lAdPVP &8» &aReturned to Survival."));
+    private void matchNext(String mode) {
+        Deque<UUID> q=queues.get(mode); if(q==null)return;
+        while(q.size()>=2) {
+            UUID a=q.pollFirst(),b=q.pollFirst();
+            Player p1=Bukkit.getPlayer(a),p2=Bukkit.getPlayer(b);
+            if(p1==null||p2==null)continue;
+            startMatch(p1,p2,mode);
+        }
     }
-    private void saveKit(Player p,String mode) {
-        if(mode==null)return;
-        String path=p.getUniqueId()+".kits."+mode;
-        players.set(path+".contents",p.getInventory().getStorageContents());
-        players.set(path+".armor",p.getInventory().getArmorContents());
-        savePlayers(); p.sendMessage(color("&6&lAdPVP &8» &a"+mode+" kit saved."));
+    private void startMatch(Player a,Player b,String mode) {
+        Match match=new Match(a.getUniqueId(),b.getUniqueId(),mode);
+        matches.put(match.a,match); matches.put(match.b,match);
+        active.put(match.a,mode); active.put(match.b,mode);
+        Location s1=location(modePath(mode)+".spawn1"),s2=location(modePath(mode)+".spawn2");
+        if(s1!=null)a.teleport(s1); if(s2!=null)b.teleport(s2);
+        for(Player p:List.of(a,b)) {
+            p.setGameMode(GameMode.SURVIVAL); p.setHealth(Objects.requireNonNull(p.getAttribute(Attribute.MAX_HEALTH)).getValue());
+            p.setFoodLevel(20); p.setSaturation(20); p.setFireTicks(0); p.setFallDistance(0);
+            applyKit(p,mode); p.playSound(p.getLocation(),Sound.ENTITY_PLAYER_LEVELUP,0.7f,1.4f);
+        }
+        tell(a,"&aMatch found! Opponent: &f"+b.getName()+" &7| &e"+mode);
+        tell(b,"&aMatch found! Opponent: &f"+a.getName()+" &7| &e"+mode);
+        a.sendTitle("§6§lFIGHT!","§f"+b.getName(),5,35,10);
+        b.sendTitle("§6§lFIGHT!","§f"+a.getName(),5,35,10);
     }
+    private void finishMatch(Match m,UUID winner,String reason) {
+        Player a=Bukkit.getPlayer(m.a),b=Bukkit.getPlayer(m.b);
+        matches.remove(m.a); matches.remove(m.b); lastHit.remove(m.a); lastHit.remove(m.b);
+        if(winner!=null) {
+            UUID loser=m.opponent(winner);
+            updateResult(winner,loser);
+            Player wp=Bukkit.getPlayer(winner),lp=Bukkit.getPlayer(loser);
+            if(wp!=null){tell(wp,"&aVictory! &7"+reason);wp.sendTitle("§a§lVICTORY","§7"+reason,5,45,10);wp.playSound(wp.getLocation(),Sound.UI_TOAST_CHALLENGE_COMPLETE,1,1);}
+            if(lp!=null){tell(lp,"&cDefeat. &7"+reason);lp.sendTitle("§c§lDEFEAT","§7"+reason,5,45,10);}
+        } else {
+            if(a!=null)tell(a,"&eMatch ended: "+reason);
+            if(b!=null)tell(b,"&eMatch ended: "+reason);
+        }
+        for(UUID id:List.of(m.a,m.b)) {
+            Player p=Bukkit.getPlayer(id);
+            if(p!=null)restore(p,true);
+        }
+        for(UUID sid:new ArrayList<>(spectators.keySet())) {
+            if(spectators.get(sid).equals(m.a)||spectators.get(sid).equals(m.b)) {
+                Player sp=Bukkit.getPlayer(sid); spectators.remove(sid);
+                if(sp!=null)restore(sp,true);
+            }
+        }
+    }
+    private void updateResult(UUID winner,UUID loser) {
+        String w=winner.toString(),l=loser.toString();
+        players.set(w+".stats.wins",players.getInt(w+".stats.wins")+1);
+        players.set(l+".stats.losses",players.getInt(l+".stats.losses")+1);
+        players.set(w+".stats.elo",Math.max(0,players.getInt(w+".stats.elo",1000)+25));
+        players.set(l+".stats.elo",Math.max(0,players.getInt(l+".stats.elo",1000)-20));
+        savePlayers();
+    }
+    private void leave(Player p,boolean quiet) {
+        UUID id=p.getUniqueId();
+        Match match=matches.get(id);
+        if(match!=null){finishMatch(match,match.opponent(id),"Opponent left / match forfeited.");return;}
+        for(Deque<UUID> q:queues.values())q.remove(id);
+        Challenge outgoing=challenges.remove(id);
+        challenges.entrySet().removeIf(e->e.getValue().from().equals(id));
+        spectators.remove(id);
+        if(active.containsKey(id))restore(p,quiet);
+        if(!quiet)tell(p,"&aYou left AdPVP.");
+    }
+    private void challenge(Player from,Player target,String mode) {
+        if(from.equals(target)){tell(from,"&cYou cannot duel yourself.");return;}
+        if(!modeIds.contains(mode)){tell(from,"&cUnknown mode.");return;}
+        if(matches.containsKey(from.getUniqueId())||matches.containsKey(target.getUniqueId())||active.containsKey(from.getUniqueId())||active.containsKey(target.getUniqueId())){tell(from,"&cOne of the players is already busy.");return;}
+        if(location(modePath(mode)+".spawn1")==null||location(modePath(mode)+".spawn2")==null){tell(from,"&cThis arena is not configured yet.");return;}
+        challenges.put(target.getUniqueId(),new Challenge(from.getUniqueId(),mode,System.currentTimeMillis()));
+        tell(from,"&aDuel request sent to "+target.getName()+".");
+        tell(target,"&e"+from.getName()+" challenged you to "+modeName(mode)+"&e. Use &f/adpvp accept");
+        target.playSound(target.getLocation(),Sound.BLOCK_NOTE_BLOCK_PLING,1,1.3f);
+    }
+    private void accept(Player target) {
+        Challenge c=challenges.remove(target.getUniqueId());
+        if(c==null||System.currentTimeMillis()-c.created()>120000){tell(target,"&cNo active duel request.");return;}
+        Player from=Bukkit.getPlayer(c.from());
+        if(from==null||!from.isOnline()){tell(target,"&cThe challenger is no longer online.");return;}
+        if(active.containsKey(target.getUniqueId())||active.containsKey(from.getUniqueId())){tell(target,"&cA player is busy.");return;}
+        enterSession(from,c.mode()); enterSession(target,c.mode()); startMatch(from,target,c.mode());
+    }
+    private void stats(Player p) {
+        String id=p.getUniqueId().toString();
+        tell(p,"&6&lYOUR RANKED PROFILE");
+        tell(p,"&fELO: &6"+players.getInt(id+".stats.elo",1000)+" &8| &fWins: &a"+players.getInt(id+".stats.wins")+" &8| &fLosses: &c"+players.getInt(id+".stats.losses"));
+        tell(p,"&7K/D tracking is match based; ranked win/loss records persist between restarts.");
+    }
+    private void leaderboard(Player p) {
+        List<String> ids=new ArrayList<>(players.getKeys(false));
+        ids.removeIf(id->!id.matches("[0-9a-fA-F-]{36}"));
+        ids.sort((a,b)->Integer.compare(players.getInt(b+".stats.elo",1000),players.getInt(a+".stats.elo",1000)));
+        tell(p,"&6&lADPVP ELO LEADERBOARD");
+        int rank=1;
+        for(String id:ids) {
+            if(rank>10)break;
+            String name=players.getString(id+".last-name","Unknown");
+            tell(p,"&e#"+rank+" &f"+name+" &8- &6"+players.getInt(id+".stats.elo",1000)+" ELO");
+            rank++;
+        }
+        if(rank==1)tell(p,"&7No ranked matches recorded yet.");
+    }
+    private void spectator(Player p,Player target) {
+        Match m=matches.get(target.getUniqueId());
+        if(m==null){tell(p,"&cThat player is not in a match.");return;}
+        if(active.containsKey(p.getUniqueId())){tell(p,"&cLeave your current session first.");return;}
+        snapshot(p); active.put(p.getUniqueId(),m.mode); players.set(p.getUniqueId()+".active",m.mode);savePlayers();
+        p.setGameMode(GameMode.SPECTATOR); p.teleport(target.getLocation());
+        spectators.put(p.getUniqueId(),target.getUniqueId());
+        tell(p,"&eSpectating "+target.getName()+". Use /adpvp leave to return.");
+    }
+    private void startEvent(String mode,Player admin) {
+        if(!modeIds.contains(mode)){tell(admin,"&cUnknown mode.");return;}
+        if(location(modePath(mode)+".spawn1")==null||location(modePath(mode)+".spawn2")==null){tell(admin,"&cSet both arena spawns first.");return;}
+        eventMode=mode;eventPlayers.clear();Bukkit.broadcastMessage(PREFIX+c("&6"+admin.getName()+" started a "+mode+" event! Join with /adpvp event join."));
+    }
+    private void joinEvent(Player p) {
+        if(eventMode==null){tell(p,"&cNo event is currently open.");return;}
+        if(active.containsKey(p.getUniqueId())){tell(p,"&cLeave your current session first.");return;}
+        eventPlayers.add(p.getUniqueId());tell(p,"&aJoined the event. Players: "+eventPlayers.size());
+    }
+    private void startEventRound() {
+        if(eventMode==null)return;
+        List<UUID> entrants=new ArrayList<>(eventPlayers);eventPlayers.clear();
+        entrants.removeIf(id->Bukkit.getPlayer(id)==null);
+        if(entrants.size()<2){Bukkit.broadcastMessage(PREFIX+c("&cEvent cancelled: not enough players."));eventMode=null;return;}
+        Collections.shuffle(entrants);
+        for(int i=0;i+1<entrants.size();i+=2) {
+            Player a=Bukkit.getPlayer(entrants.get(i)),b=Bukkit.getPlayer(entrants.get(i+1));
+            if(a!=null&&b!=null&&!active.containsKey(a.getUniqueId())&&!active.containsKey(b.getUniqueId())) {
+                enterSession(a,eventMode);enterSession(b,eventMode);startMatch(a,b,eventMode);
+            }
+        }
+        if(entrants.size()%2==1) {
+            UUID bye=entrants.get(entrants.size()-1);eventPlayers.add(bye);
+            Player p=Bukkit.getPlayer(bye);if(p!=null)tell(p,"&eYou received a bye to the next event round.");
+        }
+        Bukkit.broadcastMessage(PREFIX+c("&eEvent round started. Remaining byes: "+eventPlayers.size()));
+    }
+
     @Override public boolean onCommand(CommandSender sender,Command command,String label,String[] args) {
         if(command.getName().equalsIgnoreCase("advocate")) {
-            if(!(sender instanceof Player p)){msg(sender,"player-only");return true;}
-            if(!p.hasPermission("adpvp.admin")){msg(p,"no-permission");return true;}
-            if(args.length==1&&args[0].equalsIgnoreCase("setspawn")){writeLocation("settings.selector-spawn",p.getLocation());msg(p,"main-spawn-set");}
-            else p.sendMessage(color("&cUsage: /advocate setspawn"));
+            if(!player(sender))return true; if(!admin(sender))return true;
+            Player p=(Player)sender;
+            if(args.length==1&&args[0].equalsIgnoreCase("setspawn")){setLocation("settings.selector-spawn",p.getLocation());tell(p,"&aSelector spawn saved.");}
+            else tell(p,"&cUsage: /advocate setspawn");
             return true;
         }
-        if(args.length==0||args[0].equalsIgnoreCase("gui")) {
-            if(sender instanceof Player p)openModes(p);else msg(sender,"player-only"); return true;
-        }
-        if(args[0].equalsIgnoreCase("admin")) {
-            if(!(sender instanceof Player p)){msg(sender,"player-only");return true;}
-            if(!p.hasPermission("adpvp.admin")){msg(p,"no-permission");return true;} openAdmin(p);return true;
-        }
-        if(args[0].equalsIgnoreCase("leave")) {
-            if(sender instanceof Player p)leaveMode(p,false);else msg(sender,"player-only");return true;
-        }
-        if(args[0].equalsIgnoreCase("kit")) {
-            if(!(sender instanceof Player p)){msg(sender,"player-only");return true;}
-            String mode=active.get(p.getUniqueId());
-            if(mode==null){p.sendMessage(color("&cJoin a mode first."));return true;}
-            if(args.length>1&&args[1].equalsIgnoreCase("save"))saveKit(p,mode);
-            else if(args.length>1&&args[1].equalsIgnoreCase("reset")){players.set(p.getUniqueId()+".kits."+mode,null);savePlayers();applyKit(p,mode);}
+        if(args.length==0||args[0].equalsIgnoreCase("gui")){if(player(sender))openModes((Player)sender);return true;}
+        String sub=args[0].toLowerCase(Locale.ROOT);
+        if(sub.equals("admin")){if(player(sender)&&admin(sender))openAdmin((Player)sender);return true;}
+        if(sub.equals("leave")){if(player(sender))leave((Player)sender,false);return true;}
+        if(sub.equals("accept")){if(player(sender))accept((Player)sender);return true;}
+        if(sub.equals("stats")){if(player(sender))stats((Player)sender);return true;}
+        if(sub.equals("top")||sub.equals("leaderboard")){if(player(sender))leaderboard((Player)sender);return true;}
+        if(sub.equals("spectate")){if(player(sender)&&args.length>1){Player t=Bukkit.getPlayerExact(args[1]);if(t==null)tell(sender,"&cPlayer not found.");else spectator((Player)sender,t);}else tell(sender,"&cUsage: /adpvp spectate <player>");return true;}
+        if(sub.equals("duel")){if(player(sender)&&args.length>2){Player t=Bukkit.getPlayerExact(args[1]);if(t==null)tell(sender,"&cPlayer not found.");else challenge((Player)sender,t,args[2].toLowerCase(Locale.ROOT));}else tell(sender,"&cUsage: /adpvp duel <player> <mode>");return true;}
+        if(sub.equals("kit")) {
+            if(!player(sender))return true;Player p=(Player)sender;String mode=active.get(p.getUniqueId());
+            if(mode==null){tell(p,"&cJoin a mode first.");return true;}
+            if(args.length>1&&args[1].equalsIgnoreCase("reset")){players.set(p.getUniqueId()+".kits."+mode,null);savePlayers();applyKit(p,mode);tell(p,"&eYour kit was reset to default.");}
             else openKitEditor(p,mode);
             return true;
         }
-        if(args.length==2&&(args[1].equalsIgnoreCase("setspawn1")||args[1].equalsIgnoreCase("setspawn2"))) {
-            if(!(sender instanceof Player p)){msg(sender,"player-only");return true;}
-            if(!p.hasPermission("adpvp.admin")){msg(p,"no-permission");return true;}
-            String mode=args[0].toLowerCase(Locale.ROOT); if(!modeIds.contains(mode)){msg(p,"mode-missing");return true;}
-            String which=args[1].toLowerCase(Locale.ROOT).endsWith("1")?"spawn1":"spawn2";
-            writeLocation(modePath(mode)+"."+which,p.getLocation());
-            p.sendMessage(color("&6&lAdPVP &8» &aSaved "+which+" for "+mode+"."));
-            return true;
+        if(sub.equals("pvp")){if(!admin(sender))return true;if(args.length<2){tell(sender,"&cUsage: /adpvp pvp <on|off>");return true;}openWorldPvp=args[1].equalsIgnoreCase("on");getConfig().set("settings.open-world-pvp",openWorldPvp);saveConfig();tell(sender,"&aOpen-world PvP is now "+(openWorldPvp?"ON":"OFF")+".");return true;}
+        if(sub.equals("event")) {
+            if(args.length>=2&&args[1].equalsIgnoreCase("join")){if(player(sender))joinEvent((Player)sender);return true;}
+            if(!admin(sender))return true;
+            if(args.length>=3&&args[1].equalsIgnoreCase("start")){startEvent(args[2].toLowerCase(Locale.ROOT),(Player)sender);return true;}
+            if(args.length>=2&&args[1].equalsIgnoreCase("round")){startEventRound();return true;}
+            if(args.length>=2&&args[1].equalsIgnoreCase("end")){eventMode=null;eventPlayers.clear();tell(sender,"&eEvent closed.");return true;}
+            tell(sender,"&cUsage: /adpvp event start <mode> | round | end");return true;
         }
-        p.sendMessage(color("&cUsage: /adpvp gui, /adpvp admin, /adpvp leave, /adpvp kit [save|reset]"));
+        if(args.length==2&&(args[1].equalsIgnoreCase("setspawn1")||args[1].equalsIgnoreCase("setspawn2"))) {
+            if(!player(sender)||!admin(sender))return true;String mode=args[0].toLowerCase(Locale.ROOT);
+            if(!modeIds.contains(mode)){tell(sender,"&cUnknown mode.");return true;}
+            Player p=(Player)sender;String point=args[1].toLowerCase(Locale.ROOT).endsWith("1")?"spawn1":"spawn2";
+            setLocation(modePath(mode)+"."+point,p.getLocation());tell(p,"&aSaved "+point+" for "+mode+".");return true;
+        }
+        if(modeIds.contains(sub)){if(player(sender))queue((Player)sender,sub);return true;}
+        tell(sender,"&c/adpvp gui|admin|<mode>|duel|accept|leave|kit|stats|top|spectate|event|pvp");
         return true;
     }
+    @Override public List<String> onTabComplete(CommandSender sender,Command command,String alias,String[] args) {
+        if(args.length==1)return List.of("gui","admin","axe","sword","crystal","uhc","boxing","mace","spear","duel","accept","leave","kit","stats","top","spectate","event","pvp");
+        if(args.length==2&&args[0].equalsIgnoreCase("duel"))return Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();
+        if(args.length==3&&args[0].equalsIgnoreCase("duel"))return modeIds;
+        if(args.length==2&&args[0].equalsIgnoreCase("event"))return List.of("start","join","round","end");
+        if(args.length==3&&args[0].equalsIgnoreCase("event")&&args[1].equalsIgnoreCase("start"))return modeIds;
+        return Collections.emptyList();
+    }
 
-    @EventHandler public void onClick(InventoryClickEvent e) {
+    @EventHandler public void onInventoryClick(InventoryClickEvent e) {
         if(!(e.getWhoClicked() instanceof Player p))return;
-        String title=e.getView().getTitle();
-        if(title.startsWith("§0§lKit Editor §8» §6")) {
-            if(e.getRawSlot()<0 || e.getRawSlot()>=54) { e.setCancelled(true); return; }
-            if(e.getRawSlot()==49 || e.getRawSlot()==50 || e.getRawSlot()==51 || e.getRawSlot()==52) { e.setCancelled(true); return; }
-            if(e.getRawSlot()==53) {
-                e.setCancelled(true);
-                String mode=title.substring("§0§lKit Editor §8» §6".length()).toLowerCase(Locale.ROOT);
-                saveKitFromEditor(p,e.getInventory(),mode);
-                p.closeInventory();
-                return;
-            }
-            if(e.getRawSlot()>=36 && e.getRawSlot()<=44) e.setCancelled(true);
-            return;
+        String title=e.getView().getTitle();int raw=e.getRawSlot();
+        if(title.equals(MODE_TITLE)||title.equals(ADMIN_TITLE)){e.setCancelled(true);if(e.getCurrentItem()==null)return;
+            if(title.equals(MODE_TITLE)) {
+                String[] ids={"axe","sword","crystal","uhc","boxing","mace","spear"};int[] slots={10,11,12,13,14,15,16};
+                for(int i=0;i<slots.length;i++)if(raw==slots[i]){p.closeInventory();queue(p,ids[i]);return;}
+                if(raw==22){String mode=active.get(p.getUniqueId());if(mode==null)tell(p,"&cJoin a mode first to edit a kit.");else openKitEditor(p,mode);}
+                if(raw==26)stats(p);
+            } else if(admin(p)) {
+                if(raw==10){setLocation("settings.selector-spawn",p.getLocation());tell(p,"&aSelector spawn saved.");}
+                else if(raw==14){openWorldPvp=!openWorldPvp;getConfig().set("settings.open-world-pvp",openWorldPvp);saveConfig();openAdmin(p);}
+                else if(raw==16)tell(p,"&eUse /adpvp event start <mode> to open an event.");
+                else if(raw==22){reloadConfig();openWorldPvp=getConfig().getBoolean("settings.open-world-pvp",true);tell(p,"&aConfig reloaded.");}
+            }return;
         }
-        if(title.equals(MODE_GUI)||title.equals(ADMIN_GUI)){e.setCancelled(true);if(e.getCurrentItem()==null)return;
-            if(title.equals(MODE_GUI)){
-                int slot=e.getRawSlot(); String[] ids={"axe","sword","crystal","uhc","boxing","mace","spear"};
-                int[] slots={10,11,12,13,14,15,16};
-                for(int i=0;i<slots.length;i++)if(slot==slots[i]){p.closeInventory();joinMode(p,ids[i]);return;}
-                if(slot==22){String mode=active.get(p.getUniqueId());if(mode==null)p.sendMessage(color("&cJoin a mode first."));else{p.closeInventory();openKitEditor(p,mode);}}
-            } else if(p.hasPermission("adpvp.admin")) {
-                if(e.getRawSlot()==11){writeLocation("settings.selector-spawn",p.getLocation());p.sendMessage(color("&aSelector spawn saved."));}
-                else if(e.getRawSlot()==13||e.getRawSlot()==15){p.closeInventory();p.sendMessage(color("&eRun /adpvp <mode> setspawn"+(e.getRawSlot()==13?"1":"2")+" to save this location."));}
-            }
+        if(title.startsWith(KIT_PREFIX)) {
+            if(raw<0||raw>=54){e.setCancelled(true);return;}
+            if(raw==49||raw==50||raw==52){e.setCancelled(true);return;}
+            if(raw==51){e.setCancelled(true);String mode=title.substring(KIT_PREFIX.length()).toLowerCase(Locale.ROOT);players.set(p.getUniqueId()+".kits."+mode,null);savePlayers();p.closeInventory();tell(p,"&eKit reset to default.");return;}
+            if(raw==53){e.setCancelled(true);String mode=title.substring(KIT_PREFIX.length()).toLowerCase(Locale.ROOT);saveKitEditor(p,e.getInventory(),mode);p.closeInventory();return;}
+            if(raw>=36&&raw<=44)e.setCancelled(true);
         }
     }
+    @EventHandler public void onInventoryDrag(InventoryDragEvent e) {
+        String title=e.getView().getTitle();
+        if(title.equals(MODE_TITLE)||title.equals(ADMIN_TITLE)){e.setCancelled(true);return;}
+        if(title.startsWith(KIT_PREFIX))for(int slot:e.getRawSlots())if(slot>=45&&slot<=53){e.setCancelled(true);return;}
+    }
     @EventHandler public void onInteract(PlayerInteractEvent e) {
-        if(e.getItem()==null||!e.getItem().hasItemMeta())return;
-        if(SELECTOR.equals(e.getItem().getItemMeta().getDisplayName())||color(getConfig().getString("settings.selector-item.name","&6&lAdPVP &8| &fModes")).equals(e.getItem().getItemMeta().getDisplayName())) {
-            e.setCancelled(true);openModes(e.getPlayer());
+        ItemStack it=e.getItem();if(it==null||!it.hasItemMeta()||!it.getItemMeta().hasDisplayName())return;
+        if(SELECTOR_NAME.equals(it.getItemMeta().getDisplayName())){e.setCancelled(true);openModes(e.getPlayer());}
+    }
+    @EventHandler public void onDamage(EntityDamageByEntityEvent e) {
+        if(!(e.getEntity() instanceof Player victim))return;
+        Player attacker=null;
+        if(e.getDamager() instanceof Player p)attacker=p;
+        else if(e.getDamager() instanceof org.bukkit.entity.Projectile projectile&&projectile.getShooter() instanceof Player p)attacker=p;
+        if(attacker==null)return;
+        Match vm=matches.get(victim.getUniqueId()),am=matches.get(attacker.getUniqueId());
+        if(vm==null||am==null||vm!=am){e.setCancelled(true);return;}
+        lastHit.put(victim.getUniqueId(),attacker.getUniqueId());
+        if(vm.mode.equals("boxing")) {
+            if(vm.a.equals(attacker.getUniqueId()))vm.hitsA++;else vm.hitsB++;
+            victim.setNoDamageTicks(0);
+            if(vm.hitsA>=100||vm.hitsB>=100){finishMatch(vm,attacker.getUniqueId(),"Boxing: 100 hits reached.");e.setCancelled(true);}
         }
     }
     @EventHandler public void onDeath(PlayerDeathEvent e) {
-        Player p=e.getEntity(); if(!active.containsKey(p.getUniqueId()))return;
-        e.getDrops().clear(); e.setDroppedExp(0);
+        Player p=e.getEntity();UUID id=p.getUniqueId();Match m=matches.get(id);
+        if(m==null)return;
+        e.getDrops().clear();e.setDroppedExp(0);e.setDeathMessage(null);
+        UUID killer=lastHit.get(id);
+        if(killer==null&&p.getKiller()!=null)killer=p.getKiller().getUniqueId();
+        if(killer!=null&&killer.equals(m.opponent(id)))players.set(killer+".stats.kills",players.getInt(killer+".stats.kills")+1);
+        players.set(id+".stats.deaths",players.getInt(id+".stats.deaths")+1);savePlayers();
+        UUID winner=m.opponent(id);
+        Bukkit.getScheduler().runTask(this,()->finishMatch(m,winner,"Opponent eliminated."));
     }
     @EventHandler public void onRespawn(PlayerRespawnEvent e) {
-        Player p=e.getPlayer(); String mode=active.get(p.getUniqueId()); if(mode==null)return;
-        Location loc=readLocation(modePath(mode)+".spawn1");
-        if(loc!=null)e.setRespawnLocation(loc);
-        Bukkit.getScheduler().runTaskLater(this,()->{p.getInventory().clear();selectorItem(p);p.sendMessage(color("&6&lAdPVP &8» &eUse your selector to rejoin "+modeName(mode)+"."));},1L);
+        Player p=e.getPlayer();Match m=matches.get(p.getUniqueId());
+        if(m!=null){Location loc=location(modePath(m.mode)+".spawn1");if(loc!=null)e.setRespawnLocation(loc);}
     }
     @EventHandler public void onQuit(PlayerQuitEvent e) {
-        Player p=e.getPlayer(); if(active.containsKey(p.getUniqueId())&&getConfig().getBoolean("settings.restore-survival-on-quit",true))leaveMode(p,true);
+        Player p=e.getPlayer();UUID id=p.getUniqueId();Match m=matches.get(id);
+        if(m!=null)finishMatch(m,m.opponent(id),"Opponent disconnected.");
+        for(Deque<UUID> q:queues.values())q.remove(id);
+        challenges.remove(id);challenges.entrySet().removeIf(x->x.getValue().from().equals(id));
+        eventPlayers.remove(id);spectators.remove(id);
+        if(active.containsKey(id))restore(p,true);
     }
     @EventHandler public void onJoin(PlayerJoinEvent e) {
-        Player p=e.getPlayer();
-        if(active.containsKey(p.getUniqueId())) { active.remove(p.getUniqueId()); restore(p); }
+        Player p=e.getPlayer();players.set(p.getUniqueId()+".last-name",p.getName());
+        if(players.contains(p.getUniqueId()+".session.contents")) {
+            Bukkit.getScheduler().runTaskLater(this,()->{if(p.isOnline())restore(p,true);},2L);
+        }
+        savePlayers();
     }
     @EventHandler public void onDrop(PlayerDropItemEvent e) {
         if(active.containsKey(e.getPlayer().getUniqueId())&&e.getItemDrop().getItemStack().getType()==Material.NETHER_STAR)e.setCancelled(true);
     }
-    @EventHandler public void onClose(InventoryCloseEvent e) { }
+    @EventHandler public void onCommandPreprocess(PlayerCommandPreprocessEvent e) {
+        if(active.containsKey(e.getPlayer().getUniqueId())&&e.getMessage().toLowerCase(Locale.ROOT).startsWith("/enderchest"))e.setCancelled(true);
+    }
+    @EventHandler public void onOpen(InventoryOpenEvent e) {
+        if(e.getPlayer() instanceof Player p&&active.containsKey(p.getUniqueId())&&e.getInventory().getType()==InventoryType.ENDER_CHEST)e.setCancelled(true);
+    }
+    @EventHandler public void onFood(FoodLevelChangeEvent e) {
+        if(e.getEntity() instanceof Player p&&matches.containsKey(p.getUniqueId())&&matches.get(p.getUniqueId()).mode.equals("boxing"))e.setCancelled(true);
+    }
 }
