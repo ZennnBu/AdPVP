@@ -31,6 +31,7 @@ A Paper 1.21.11 practice-PvP gamemode plugin built for Java 21.
 
 ## Player commands
 - `/adpvp gui` — open the mode selector.
+- `/adpvp spawn` — teleport to the configured selector spawn.
 - `/adpvp <mode>` — join that mode's matchmaking queue.
 - `/adpvp duel <player> <mode>` — challenge a player.
 - `/adpvp accept` — accept a pending challenge.
