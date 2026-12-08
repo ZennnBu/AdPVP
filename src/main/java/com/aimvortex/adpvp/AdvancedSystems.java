@@ -191,6 +191,7 @@ public final class AdvancedSystems implements Listener {
         save();
     }
     private void checkMissions(Player p) {
+        if(plugin instanceof AdPVP core && !core.getConfig().getBoolean("settings.daily-missions",true))return;
         String k=path(p.getUniqueId());
         int kills=data.getInt(k+".dailyKills"), mins=data.getInt(k+".dailyMinutes");
         if(kills>=5&&!data.getBoolean(k+".claimed.kill5")) {
@@ -324,6 +325,7 @@ public final class AdvancedSystems implements Listener {
     private void leaveParty(Player p) {
         UUID id=p.getUniqueId();UUID owner=partyOwner(id);
         if(owner==null){msg(p,"§cYou are not in a party.");return;}
+        for(List<List<UUID>> q:teamQueues.values())q.removeIf(t->t.contains(owner));
         LinkedHashSet<UUID> group=parties.get(owner);
         if(owner.equals(id)) {
             parties.remove(owner);
@@ -439,7 +441,7 @@ public final class AdvancedSystems implements Listener {
             saveMatchRecord(victim,killer,mode,false);
         }
         checkMissions(killer);
-        if(data.getBoolean("settings.seasonalElo",true) && plugin instanceof AdPVP core && core.isInMatch(killer.getUniqueId()) && core.isInMatch(victim.getUniqueId())) changeElo(killer,victim);
+        if(plugin instanceof AdPVP core && core.getConfig().getBoolean("settings.seasonal-elo",true) && core.isInMatch(killer.getUniqueId()) && core.isInMatch(victim.getUniqueId())) changeElo(killer,victim);
         save();
     }
 }
