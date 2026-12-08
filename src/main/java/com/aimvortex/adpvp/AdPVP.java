@@ -676,8 +676,9 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
     @Override public List<String> onTabComplete(CommandSender sender,Command command,String alias,String[] args) {
         if(args.length==1)return List.of("gui","admin","spawn","axe","sword","crystal","uhc","boxing","mace","spear","duel","accept","leave","kit","kitadmin","stats","top","spectate","spec","event","pvp","selector","advanced");
         if(args.length==2&&args[0].equalsIgnoreCase("advanced"))return List.of("profile","season","history","replay","rematch","missions","party","shop","cosmetic","top");
-        if(args.length==3&&args[0].equalsIgnoreCase("advanced")&&args[1].equalsIgnoreCase("party"))return List.of("create","invite","accept","leave");
+        if(args.length==3&&args[0].equalsIgnoreCase("advanced")&&args[1].equalsIgnoreCase("party"))return List.of("create","invite","accept","leave","queue","unqueue");
         if(args.length==4&&args[0].equalsIgnoreCase("advanced")&&args[1].equalsIgnoreCase("party")&&args[2].equalsIgnoreCase("invite"))return Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();
+        if(args.length==4&&args[0].equalsIgnoreCase("advanced")&&args[1].equalsIgnoreCase("party")&&args[2].equalsIgnoreCase("queue"))return modeIds;
         if(args.length==3&&args[0].equalsIgnoreCase("advanced")&&args[1].equalsIgnoreCase("cosmetic"))return List.of("none","flame","happy","endrod");
         if(args.length==2&&args[0].equalsIgnoreCase("kitadmin"))return modeIds;
         if(args.length==2&&args[0].equalsIgnoreCase("duel"))return Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();
