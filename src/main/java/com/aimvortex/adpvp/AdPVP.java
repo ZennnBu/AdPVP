@@ -427,6 +427,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         if(active.containsKey(target.getUniqueId())||active.containsKey(from.getUniqueId())){tell(target,"&cA player is busy.");return;}
         enterSession(from,c.mode()); enterSession(target,c.mode()); startMatch(from,target,c.mode());
     }
+    public boolean isInMatch(UUID id) { return matches.containsKey(id); }
     private void stats(Player p) {
         String id=p.getUniqueId().toString();
         tell(p,"&6&lYOUR RANKED PROFILE");
