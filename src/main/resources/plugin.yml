@@ -7,7 +7,7 @@ description: Multi-mode practice PvP with matchmaking, duels, ranked stats and e
 commands:
   adpvp:
     description: AdPVP modes, matchmaking, duels and administration
-    usage: /adpvp <gui|admin|mode|duel|accept|leave|kit|stats|top|spectate|event|pvp|selector>
+    usage: /adpvp <gui|admin|mode|duel|accept|leave|kit|kitadmin|stats|top|spectate|event|pvp|selector>
     aliases: [pvp]
   advocate:
     description: Set the main AdPVP selector spawn
