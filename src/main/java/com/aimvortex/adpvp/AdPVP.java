@@ -45,6 +45,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
     private static final class Match {
         final UUID a, b;
         final List<UUID> teamA,teamB;
+        final Set<UUID> eliminated=new HashSet<>();
         final String mode;
         final boolean eventMatch;
         int hitsA, hitsB;
@@ -477,6 +478,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         if(!modeIds.contains(mode)){tell(from,"&cUnknown mode.");return;}
         if(matches.containsKey(from.getUniqueId())||matches.containsKey(target.getUniqueId())||active.containsKey(from.getUniqueId())||active.containsKey(target.getUniqueId())){tell(from,"&cOne of the players is already busy.");return;}
         Location one=arenaLocation(arena,"spawn1"),two=arenaLocation(arena,"spawn2");
+        if(arena!=null&&(one==null||two==null)){tell(from,"&cPrivate arena not found or missing a spawn.");return;}
         if(one==null||two==null){one=location(modePath(mode)+".spawn1");two=location(modePath(mode)+".spawn2");}
         if(one==null||two==null){tell(from,"&cThis arena is not configured yet.");return;}
         challenges.put(target.getUniqueId(),new Challenge(from.getUniqueId(),mode,System.currentTimeMillis(),bestOf,arena));
@@ -786,9 +788,10 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         if(killer==null&&p.getKiller()!=null)killer=p.getKiller().getUniqueId();
         if(killer!=null&&killer.equals(m.opponent(id)))players.set(killer+".stats.kills",players.getInt(killer+".stats.kills")+1);
         players.set(id+".stats.deaths",players.getInt(id+".stats.deaths")+1);savePlayers();
+        m.eliminated.add(id);
         Bukkit.getScheduler().runTaskLater(this,()->{
-            List<UUID> eliminated=m.teamA.contains(id)?m.teamA:m.teamB;
-            boolean wiped=eliminated.stream().noneMatch(uid->{Player online=Bukkit.getPlayer(uid);return online!=null&&online.isOnline()&&online.getGameMode()!=GameMode.SPECTATOR;});
+            List<UUID> eliminatedTeam=m.teamA.contains(id)?m.teamA:m.teamB;
+            boolean wiped=eliminatedTeam.stream().allMatch(m.eliminated::contains);
             if(wiped){UUID winner=m.teamA.contains(id)?m.teamB.get(0):m.teamA.get(0);finishMatch(m,winner,"Team eliminated.");}
         },2L);
     }
@@ -798,7 +801,11 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
     }
     @EventHandler public void onQuit(PlayerQuitEvent e) {
         Player p=e.getPlayer();UUID id=p.getUniqueId();Match m=matches.get(id);
-        if(m!=null)finishMatch(m,m.opponent(id),"Opponent disconnected.");
+        if(m!=null) {
+            if(!m.isTeam())finishMatch(m,m.opponent(id),"Opponent disconnected.");
+            else {m.eliminated.add(id);List<UUID> team=m.teamA.contains(id)?m.teamA:m.teamB;
+                if(team.stream().allMatch(m.eliminated::contains))finishMatch(m,m.teamA.contains(id)?m.teamB.get(0):m.teamA.get(0),"Team disconnected.");}
+        }
         for(Deque<UUID> q:queues.values())q.remove(id);
         challenges.remove(id);challenges.entrySet().removeIf(x->x.getValue().from().equals(id));
         eventPlayers.remove(id);spectators.remove(id);
