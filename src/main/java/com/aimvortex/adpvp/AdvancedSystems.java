@@ -134,16 +134,22 @@ public final class AdvancedSystems implements Listener {
         if(h.isEmpty()){msg(p,"§7No recorded ranked results yet.");return;}
         for(String line:h)msg(p,"§f"+line);
     }
+    private UUID partyOwner(UUID member) {
+        for(var entry:parties.entrySet()) if(entry.getValue().contains(member)) return entry.getKey();
+        return null;
+    }
     private void partyInfo(Player p) {
-        LinkedHashSet<UUID> group=parties.get(p.getUniqueId());
+        UUID owner=partyOwner(p.getUniqueId());
+        LinkedHashSet<UUID> group=owner==null?null:parties.get(owner);
         if(group==null) { msg(p,"§7You are not in a party. Use /adpvp advanced party create.");return; }
         String names=String.join("§7, §f",group.stream().map(id->{Player x=Bukkit.getPlayer(id);return x==null?"Offline":x.getName();}).toList());
         msg(p,"§6Party §8("+group.size()+"/5)§7: §f"+names);
     }
     private void invite(Player leader,Player target) {
+        UUID owner=partyOwner(leader.getUniqueId());
+        if(owner!=null&&!owner.equals(leader.getUniqueId())) { msg(leader,"§cOnly the party leader can invite players.");return; }
         LinkedHashSet<UUID> group=parties.get(leader.getUniqueId());
         if(group==null){group=new LinkedHashSet<>();group.add(leader.getUniqueId());parties.put(leader.getUniqueId(),group);}
-        if(!group.contains(leader.getUniqueId()))return;
         if(group.size()>=5){msg(leader,"§cParty is full (5 players).");return;}
         partyInvites.put(target.getUniqueId(),leader.getUniqueId());
         msg(leader,"§aParty invite sent to "+target.getName()+".");
@@ -169,11 +175,12 @@ public final class AdvancedSystems implements Listener {
         } else {group.remove(id);msg(p,"§eYou left the party.");}
     }
     public boolean handle(CommandSender sender,String[] args) {
-        if(args.length<2){msg(sender,"§eAdvanced: profile, history, missions, party, cosmetic, top");return true;}
+        if(args.length<2){msg(sender,"§eAdvanced: profile, season, history, missions, party, cosmetic, top");return true;}
         String sub=args[1].toLowerCase(Locale.ROOT);
         if(!(sender instanceof Player p)) {msg(sender,"§cIn-game only.");return true;}
         dailyReset(p);
         switch(sub) {
+            case "season" -> msg(p,"§6"+data.getString("season.name","Season 1")+" §8| §fStarted: §e"+data.getString("season.start","unknown")+" §8| §fResets every 30 days.");
             case "profile" -> openProfile(p);
             case "history" -> showHistory(p);
             case "missions" -> {String k=path(p.getUniqueId());msg(p,"§6§lDAILY MISSIONS");msg(p,"§f5 eliminations: §e"+data.getInt(k+".dailyKills")+"/5 §8(§6+50 points§8)");msg(p,"§f30 minutes online: §e"+data.getInt(k+".dailyMinutes")+"/30 §8(§6+30 points§8)");msg(p,"§fReward points: §6"+data.getInt(k+".points"));checkMissions(p);}
@@ -196,7 +203,7 @@ public final class AdvancedSystems implements Listener {
                 msg(p,"§6§lSEASON LEADERBOARD");
                 for(int i=0;i<Math.min(10,ids.size());i++){String id=ids.get(i);OfflinePlayer op=Bukkit.getOfflinePlayer(UUID.fromString(id));msg(p,"§e#"+(i+1)+" §f"+(op.getName()==null?"Unknown":op.getName())+" §8- §6"+data.getInt("players."+id+".seasonElo",1000));}
             }
-            default -> msg(p,"§eAdvanced: profile, history, missions, party, cosmetic, top");
+            default -> msg(p,"§eAdvanced: profile, season, history, missions, party, cosmetic, top");
         }
         save();return true;
     }
