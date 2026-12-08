@@ -57,7 +57,7 @@ A Paper 1.21.11 practice-PvP gamemode plugin built for Java 21.
 - Match-only seasonal ELO changes (+25 for a win, -20 for a loss), seasonal leaderboard and ranked history.
 - Persistent parties with leader invites, accept, leave/disband and a five-player cap. Party membership survives logout/restart; invitations are session-only.
 - Daily missions: five eliminations and 30 minutes online, rewarding persistent points.
-- Selectable kill effects: flame, happy-villager and end-rod particles.
+- Selectable kill effects: flame, happy-villager and end-rod particles; effects are unlocked through the points-based cosmetic shop.
 - Kill-streak announcements at 3, 5 and 10 eliminations.
 - Live hit-combo actionbar feedback.
 - Rematch shortcut based on the last recorded direct opponent; it sends a normal duel request, and the opponent must accept.
@@ -74,7 +74,10 @@ A Paper 1.21.11 practice-PvP gamemode plugin built for Java 21.
 - `/adpvp advanced rematch` — challenge your last recorded opponent again.
 - `/adpvp advanced missions` — daily mission progress and points.
 - `/adpvp advanced party create`, `invite <player>`, `accept`, `leave` — manage a five-player party.
-- `/adpvp advanced cosmetic <none|flame|happy|endrod>` — choose your kill effect.
+- `/adpvp advanced shop` — view cosmetic prices and points.
+- `/adpvp advanced shop buy <flame|happy|endrod>` — unlock a kill effect with mission points.
+- `/adpvp advanced cosmetic <none|flame|happy|endrod>` — choose an unlocked kill effect.
+- `/adpvp duel <player> <mode> [1|3|5]` — challenge someone to a single duel or best-of-3 / best-of-5 series.
 
 ## Arena setup
 1. Stand at the first arena spawn and run `/adpvp <mode> setspawn1`.
