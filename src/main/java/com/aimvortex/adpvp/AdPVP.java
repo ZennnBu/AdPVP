@@ -480,11 +480,24 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
     private void spectator(Player p,Player target) {
         Match m=matches.get(target.getUniqueId());
         if(m==null){tell(p,"&cThat player is not in a match.");return;}
-        if(active.containsKey(p.getUniqueId())){tell(p,"&cLeave your current session first.");return;}
-        snapshot(p); active.put(p.getUniqueId(),m.mode); players.set(p.getUniqueId()+".active",m.mode);savePlayers();
-        p.setGameMode(GameMode.SPECTATOR); p.teleport(target.getLocation());
-        spectators.put(p.getUniqueId(),target.getUniqueId());
-        tell(p,"&eSpectating "+target.getName()+". Use /adpvp leave to return.");
+        UUID id=p.getUniqueId();
+        if(active.containsKey(id)&&!spectators.containsKey(id)){tell(p,"&cLeave your current session first.");return;}
+        if(!spectators.containsKey(id)) {
+            snapshot(p); active.put(id,m.mode); players.set(id+".active",m.mode);savePlayers();
+            p.setGameMode(GameMode.SPECTATOR);
+        }
+        spectators.put(id,target.getUniqueId());p.teleport(target.getLocation());
+        tell(p,"&eSpectating "+target.getName()+". Use /adpvp spec next|prev|leave.");
+    }
+    private void cycleSpectator(Player p,int direction) {
+        if(!spectators.containsKey(p.getUniqueId())){tell(p,"&cYou are not spectating.");return;}
+        List<UUID> targets=matches.values().stream().map(m->m.a).distinct().filter(id->Bukkit.getPlayer(id)!=null)
+                .sorted(Comparator.comparing(id->Bukkit.getPlayer(id).getName(),String.CASE_INSENSITIVE_ORDER)).toList();
+        if(targets.isEmpty()){leave(p,false);return;}
+        UUID current=spectators.get(p.getUniqueId());int at=targets.indexOf(current);
+        int next=at<0?0:Math.floorMod(at+direction,targets.size());
+        Player target=Bukkit.getPlayer(targets.get(next));
+        if(target!=null)spectator(p,target);
     }
     private void startEvent(String mode,Player admin) {
         if(!modeIds.contains(mode)){tell(admin,"&cUnknown mode.");return;}
@@ -533,6 +546,17 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         if(sub.equals("stats")){if(player(sender))stats((Player)sender);return true;}
         if(sub.equals("top")||sub.equals("leaderboard")){if(player(sender))leaderboard((Player)sender);return true;}
         if(sub.equals("spectate")){if(player(sender)&&args.length>1){Player t=Bukkit.getPlayerExact(args[1]);if(t==null)tell(sender,"&cPlayer not found.");else spectator((Player)sender,t);}else tell(sender,"&cUsage: /adpvp spectate <player>");return true;}
+        if(sub.equals("spec")) {
+            if(!player(sender))return true;Player p=(Player)sender;
+            if(args.length<2){tell(p,"&eUse /adpvp spec <next|prev|leave>.");return true;}
+            switch(args[1].toLowerCase(Locale.ROOT)) {
+                case "next" -> cycleSpectator(p,1);
+                case "prev" -> cycleSpectator(p,-1);
+                case "leave" -> {if(spectators.containsKey(p.getUniqueId()))leave(p,false);else tell(p,"&cYou are not spectating.");}
+                default -> tell(p,"&eUse /adpvp spec <next|prev|leave>.");
+            }
+            return true;
+        }
         if(sub.equals("duel")){if(player(sender)&&args.length>2){Player t=Bukkit.getPlayerExact(args[1]);if(t==null)tell(sender,"&cPlayer not found.");else {int best=1;if(args.length>3){try{best=Integer.parseInt(args[3]);}catch(NumberFormatException ignored){} }if(best!=1&&best!=3&&best!=5){tell(sender,"&cSeries must be 1, 3 or 5.");return true;}challenge((Player)sender,t,args[2].toLowerCase(Locale.ROOT),best);}}else tell(sender,"&cUsage: /adpvp duel <player> <mode> [1|3|5]");return true;}
         if(sub.equals("kitadmin")) {
             if(!player(sender)||!admin(sender))return true;
@@ -568,7 +592,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         return true;
     }
     @Override public List<String> onTabComplete(CommandSender sender,Command command,String alias,String[] args) {
-        if(args.length==1)return List.of("gui","admin","spawn","axe","sword","crystal","uhc","boxing","mace","spear","duel","accept","leave","kit","kitadmin","stats","top","spectate","event","pvp","selector","advanced");
+        if(args.length==1)return List.of("gui","admin","spawn","axe","sword","crystal","uhc","boxing","mace","spear","duel","accept","leave","kit","kitadmin","stats","top","spectate","spec","event","pvp","selector","advanced");
         if(args.length==2&&args[0].equalsIgnoreCase("advanced"))return List.of("profile","season","history","replay","rematch","missions","party","shop","cosmetic","top");
         if(args.length==3&&args[0].equalsIgnoreCase("advanced")&&args[1].equalsIgnoreCase("party"))return List.of("create","invite","accept","leave");
         if(args.length==4&&args[0].equalsIgnoreCase("advanced")&&args[1].equalsIgnoreCase("party")&&args[2].equalsIgnoreCase("invite"))return Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();
@@ -577,6 +601,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         if(args.length==2&&args[0].equalsIgnoreCase("duel"))return Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();
         if(args.length==3&&args[0].equalsIgnoreCase("duel"))return modeIds;
         if(args.length==4&&args[0].equalsIgnoreCase("duel"))return List.of("1","3","5");
+        if(args.length==2&&args[0].equalsIgnoreCase("spec"))return List.of("next","prev","leave");
         if(args.length==2&&args[0].equalsIgnoreCase("event"))return List.of("start","join","round","end");
         if(args.length==3&&args[0].equalsIgnoreCase("event")&&args[1].equalsIgnoreCase("start"))return modeIds;
         return Collections.emptyList();
