@@ -44,6 +44,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
 
     private static final class Match {
         final UUID a, b;
+        final List<UUID> teamA,teamB;
         final String mode;
         final boolean eventMatch;
         int hitsA, hitsB;
@@ -53,9 +54,13 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         Match(UUID a, UUID b, String mode) { this(a,b,mode,false,1,null); }
         Match(UUID a, UUID b, String mode, boolean eventMatch) { this(a,b,mode,eventMatch,1,null); }
         Match(UUID a, UUID b, String mode, boolean eventMatch, int bestOf) { this(a,b,mode,eventMatch,bestOf,null); }
-        Match(UUID a, UUID b, String mode, boolean eventMatch, int bestOf, String arena) { this.a=a; this.b=b; this.mode=mode; this.eventMatch=eventMatch; this.bestOf=bestOf; this.arena=arena; }
-        UUID opponent(UUID id) { return a.equals(id) ? b : a; }
-        boolean contains(UUID id) { return a.equals(id)||b.equals(id); }
+        Match(UUID a, UUID b, String mode, boolean eventMatch, int bestOf, String arena) { this(a,b,mode,eventMatch,bestOf,arena,List.of(a),List.of(b)); }
+        Match(UUID a, UUID b, String mode, boolean eventMatch, int bestOf, String arena,List<UUID> teamA,List<UUID> teamB) { this.a=a;this.b=b;this.mode=mode;this.eventMatch=eventMatch;this.bestOf=bestOf;this.arena=arena;this.teamA=new ArrayList<>(teamA);this.teamB=new ArrayList<>(teamB); }
+        UUID opponent(UUID id) { return teamA.contains(id)?teamB.get(0):teamA.get(0); }
+        boolean contains(UUID id) { return teamA.contains(id)||teamB.contains(id); }
+        boolean isTeam() { return teamA.size()>1||teamB.size()>1; }
+        List<UUID> all() { List<UUID> ids=new ArrayList<>(teamA);ids.addAll(teamB);return ids; }
+        boolean sameTeam(UUID x,UUID y) { return teamA.contains(x)&&teamA.contains(y)||teamB.contains(x)&&teamB.contains(y); }
     }
     private record Challenge(UUID from, String mode, long created, int bestOf, String arena) {}
 
@@ -409,21 +414,21 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
             }
             reason=reason+" Series: "+m.winsA+"-"+m.winsB;
         }
-        matches.remove(m.a); matches.remove(m.b); lastHit.remove(m.a); lastHit.remove(m.b);
+        for(UUID id:m.all()){matches.remove(id);lastHit.remove(id);}
         if(winner!=null) {
-            UUID loser=m.opponent(winner);
-            updateResult(winner,loser);
-            Player wp=Bukkit.getPlayer(winner),lp=Bukkit.getPlayer(loser);
-            if(wp!=null){tell(wp,"&aVictory! &7"+reason);wp.sendTitle("§a§lVICTORY","§7"+reason,5,45,10);wp.playSound(wp.getLocation(),Sound.UI_TOAST_CHALLENGE_COMPLETE,1,1);}
-            if(lp!=null){tell(lp,"&cDefeat. &7"+reason);lp.sendTitle("§c§lDEFEAT","§7"+reason,5,45,10);}
+            List<UUID> winning=m.teamA.contains(winner)?m.teamA:m.teamB;
+            List<UUID> losing=m.teamA.contains(winner)?m.teamB:m.teamA;
+            for(int i=0;i<winning.size();i++) {
+                UUID wid=winning.get(i),lid=losing.get(i%losing.size());updateResult(wid,lid);
+                Player wp=Bukkit.getPlayer(wid),lp=Bukkit.getPlayer(lid);
+                if(wp!=null){tell(wp,"&aVictory! &7"+reason);wp.sendTitle("§a§lVICTORY","§7"+reason,5,45,10);wp.playSound(wp.getLocation(),Sound.UI_TOAST_CHALLENGE_COMPLETE,1,1);}
+                if(lp!=null){tell(lp,"&cDefeat. &7"+reason);lp.sendTitle("§c§lDEFEAT","§7"+reason,5,45,10);}
+            }
         } else {
             if(a!=null)tell(a,"&eMatch ended: "+reason);
             if(b!=null)tell(b,"&eMatch ended: "+reason);
         }
-        for(UUID id:List.of(m.a,m.b)) {
-            Player p=Bukkit.getPlayer(id);
-            if(p!=null)restore(p,true);
-        }
+        for(UUID id:m.all()) {Player p=Bukkit.getPlayer(id);if(p!=null)restore(p,true);}
         if(m.eventMatch && eventMode!=null && winner!=null) {
             eventPlayers.add(winner);
             boolean another=matches.values().stream().anyMatch(x->x.eventMatch);
@@ -488,6 +493,22 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         enterSession(from,c.mode()); enterSession(target,c.mode()); startMatch(from,target,c.mode(),false,c.bestOf(),c.arena());
     }
     public boolean isInMatch(UUID id) { return matches.containsKey(id); }
+    public boolean startTeamMatch(List<UUID> teamA,List<UUID> teamB,String mode) {
+        if(teamA==null||teamB==null||teamA.isEmpty()||teamA.size()!=teamB.size()||!modeIds.contains(mode))return false;
+        Location one=location(modePath(mode)+".spawn1"),two=location(modePath(mode)+".spawn2");if(one==null||two==null)return false;
+        List<Player> playersA=new ArrayList<>(),playersB=new ArrayList<>();
+        for(UUID id:teamA){Player p=Bukkit.getPlayer(id);if(p==null||active.containsKey(id))return false;playersA.add(p);}
+        for(UUID id:teamB){Player p=Bukkit.getPlayer(id);if(p==null||active.containsKey(id))return false;playersB.add(p);}
+        Match m=new Match(teamA.get(0),teamB.get(0),mode,false,1,null,teamA,teamB);
+        for(Player p:playersA){enterSession(p,mode);matches.put(p.getUniqueId(),m);}
+        for(Player p:playersB){enterSession(p,mode);matches.put(p.getUniqueId(),m);}
+        for(int i=0;i<playersA.size();i++){Player p=playersA.get(i);p.teleport(one.clone().add((i%2)*1.5,0,(i/2)*1.5));p.setHealth(Objects.requireNonNull(p.getAttribute(Attribute.MAX_HEALTH)).getValue());p.setFoodLevel(20);p.setSaturation(20);applyKit(p,mode);tell(p,"&aTeam match started! Opponents: &f"+String.join(", ",playersB.stream().map(Player::getName).toList()));}
+        for(int i=0;i<playersB.size();i++){Player p=playersB.get(i);p.teleport(two.clone().add((i%2)*1.5,0,(i/2)*1.5));p.setHealth(Objects.requireNonNull(p.getAttribute(Attribute.MAX_HEALTH)).getValue());p.setFoodLevel(20);p.setSaturation(20);applyKit(p,mode);tell(p,"&aTeam match started! Opponents: &f"+String.join(", ",playersA.stream().map(Player::getName).toList()));}
+        for(Player p:playersA)p.sendTitle("§6§lTEAM FIGHT","§f"+playersA.size()+"v"+playersB.size(),5,35,10);
+        for(Player p:playersB)p.sendTitle("§6§lTEAM FIGHT","§f"+playersA.size()+"v"+playersB.size(),5,35,10);
+        return true;
+    }
+
     public void playReplay(Player viewer,List<String> frames) {
         if(frames==null||frames.isEmpty()){tell(viewer,"&cReplay has no frames.");return;}
         UUID id=viewer.getUniqueId();
@@ -748,6 +769,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
             if(active.containsKey(victim.getUniqueId())||active.containsKey(attacker.getUniqueId())||!openWorldPvp)e.setCancelled(true);
             return;
         }
+        if(vm.sameTeam(victim.getUniqueId(),attacker.getUniqueId())){e.setCancelled(true);return;}
         lastHit.put(victim.getUniqueId(),attacker.getUniqueId());
         if(vm.mode.equals("boxing")) {
             if(vm.a.equals(attacker.getUniqueId()))vm.hitsA++;else vm.hitsB++;
@@ -763,8 +785,11 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         if(killer==null&&p.getKiller()!=null)killer=p.getKiller().getUniqueId();
         if(killer!=null&&killer.equals(m.opponent(id)))players.set(killer+".stats.kills",players.getInt(killer+".stats.kills")+1);
         players.set(id+".stats.deaths",players.getInt(id+".stats.deaths")+1);savePlayers();
-        UUID winner=m.opponent(id);
-        Bukkit.getScheduler().runTaskLater(this,()->finishMatch(m,winner,"Opponent eliminated."),2L);
+        Bukkit.getScheduler().runTaskLater(this,()->{
+            List<UUID> eliminated=m.teamA.contains(id)?m.teamA:m.teamB;
+            boolean wiped=eliminated.stream().noneMatch(uid->{Player online=Bukkit.getPlayer(uid);return online!=null&&online.isOnline()&&online.getGameMode()!=GameMode.SPECTATOR;});
+            if(wiped){UUID winner=m.teamA.contains(id)?m.teamB.get(0):m.teamA.get(0);finishMatch(m,winner,"Team eliminated.");}
+        },2L);
     }
     @EventHandler public void onRespawn(PlayerRespawnEvent e) {
         Player p=e.getPlayer();Match m=matches.get(p.getUniqueId());
