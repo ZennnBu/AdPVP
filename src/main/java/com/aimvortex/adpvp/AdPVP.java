@@ -33,6 +33,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
     private final Map<UUID,UUID> spectators = new HashMap<>();
     private final Map<UUID,UUID> lastHit = new HashMap<>();
     private final Set<UUID> restoring = new HashSet<>();
+    private AdvancedSystems advancedSystems;
     private YamlConfiguration players;
     private File playersFile;
     private boolean openWorldPvp = true;
@@ -62,6 +63,8 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         Objects.requireNonNull(getCommand("adpvp")).setTabCompleter(this);
         Objects.requireNonNull(getCommand("advocate")).setExecutor(this);
         getServer().getPluginManager().registerEvents(this, this);
+        advancedSystems = new AdvancedSystems(this);
+        getServer().getPluginManager().registerEvents(advancedSystems, this);
         for (String key : players.getKeys(false)) {
             try {
                 UUID id=UUID.fromString(key);
@@ -73,6 +76,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
     }
 
     @Override public void onDisable() {
+        if (advancedSystems != null) advancedSystems.shutdown();
         for (Player p : Bukkit.getOnlinePlayers()) {
             if (active.containsKey(p.getUniqueId())) restore(p, true);
         }
@@ -493,6 +497,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         }
         if(args.length==0||args[0].equalsIgnoreCase("gui")){if(player(sender))openModes((Player)sender);return true;}
         String sub=args[0].toLowerCase(Locale.ROOT);
+        if(sub.equals("advanced")) return advancedSystems.handle(sender,args);
         if(sub.equals("admin")){if(player(sender)&&admin(sender))openAdmin((Player)sender);return true;}
         if(sub.equals("leave")){if(player(sender))leave((Player)sender,false);return true;}
         if(sub.equals("spawn")){if(player(sender)){Location l=location("settings.selector-spawn");if(l==null)tell(sender,"&cSelector spawn is not set.");else ((Player)sender).teleport(l);}return true;}
@@ -535,7 +540,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         return true;
     }
     @Override public List<String> onTabComplete(CommandSender sender,Command command,String alias,String[] args) {
-        if(args.length==1)return List.of("gui","admin","spawn","axe","sword","crystal","uhc","boxing","mace","spear","duel","accept","leave","kit","kitadmin","stats","top","spectate","event","pvp","selector");
+        if(args.length==1)return List.of("gui","admin","spawn","axe","sword","crystal","uhc","boxing","mace","spear","duel","accept","leave","kit","kitadmin","stats","top","spectate","event","pvp","selector","advanced");
         if(args.length==2&&args[0].equalsIgnoreCase("kitadmin"))return modeIds;
         if(args.length==2&&args[0].equalsIgnoreCase("duel"))return Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();
         if(args.length==3&&args[0].equalsIgnoreCase("duel"))return modeIds;
