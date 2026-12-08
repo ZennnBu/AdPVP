@@ -45,12 +45,15 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         final String mode;
         final boolean eventMatch;
         int hitsA, hitsB;
-        Match(UUID a, UUID b, String mode) { this(a,b,mode,false); }
-        Match(UUID a, UUID b, String mode, boolean eventMatch) { this.a=a; this.b=b; this.mode=mode; this.eventMatch=eventMatch; }
+        int winsA, winsB;
+        final int bestOf;
+        Match(UUID a, UUID b, String mode) { this(a,b,mode,false,1); }
+        Match(UUID a, UUID b, String mode, boolean eventMatch) { this(a,b,mode,eventMatch,1); }
+        Match(UUID a, UUID b, String mode, boolean eventMatch, int bestOf) { this.a=a; this.b=b; this.mode=mode; this.eventMatch=eventMatch; this.bestOf=bestOf; }
         UUID opponent(UUID id) { return a.equals(id) ? b : a; }
         boolean contains(UUID id) { return a.equals(id)||b.equals(id); }
     }
-    private record Challenge(UUID from, String mode, long created) {}
+    private record Challenge(UUID from, String mode, long created, int bestOf) {}
 
     @Override public void onEnable() {
         saveDefaultConfig();
@@ -334,9 +337,10 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
             startMatch(p1,p2,mode);
         }
     }
-    private void startMatch(Player a,Player b,String mode) { startMatch(a,b,mode,false); }
-    private void startMatch(Player a,Player b,String mode,boolean eventMatch) {
-        Match match=new Match(a.getUniqueId(),b.getUniqueId(),mode,eventMatch);
+    private void startMatch(Player a,Player b,String mode) { startMatch(a,b,mode,false,1); }
+    private void startMatch(Player a,Player b,String mode,boolean eventMatch) { startMatch(a,b,mode,eventMatch,1); }
+    private void startMatch(Player a,Player b,String mode,boolean eventMatch,int bestOf) {
+        Match match=new Match(a.getUniqueId(),b.getUniqueId(),mode,eventMatch,bestOf);
         matches.put(match.a,match); matches.put(match.b,match);
         active.put(match.a,mode); active.put(match.b,mode);
         Location s1=location(modePath(mode)+".spawn1"),s2=location(modePath(mode)+".spawn2");
@@ -346,13 +350,35 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
             p.setFoodLevel(20); p.setSaturation(20); p.setFireTicks(0); p.setFallDistance(0);
             applyKit(p,mode); p.playSound(p.getLocation(),Sound.ENTITY_PLAYER_LEVELUP,0.7f,1.4f);
         }
-        tell(a,"&aMatch found! Opponent: &f"+b.getName()+" &7| &e"+mode);
-        tell(b,"&aMatch found! Opponent: &f"+a.getName()+" &7| &e"+mode);
+        tell(a,"&aMatch found! Opponent: &f"+b.getName()+" &7| &e"+mode+(bestOf>1?" &8| &6Best of "+bestOf:""));
+        tell(b,"&aMatch found! Opponent: &f"+a.getName()+" &7| &e"+mode+(bestOf>1?" &8| &6Best of "+bestOf:""));
         a.sendTitle("§6§lFIGHT!","§f"+b.getName(),5,35,10);
         b.sendTitle("§6§lFIGHT!","§f"+a.getName(),5,35,10);
     }
     private void finishMatch(Match m,UUID winner,String reason) {
         Player a=Bukkit.getPlayer(m.a),b=Bukkit.getPlayer(m.b);
+        if(winner!=null && m.bestOf>1 && a!=null && b!=null) {
+            if(winner.equals(m.a))m.winsA++;else m.winsB++;
+            int needed=(m.bestOf/2)+1;
+            if(m.winsA<needed && m.winsB<needed) {
+                lastHit.remove(m.a);lastHit.remove(m.b);m.hitsA=0;m.hitsB=0;
+                for(Player p:List.of(a,b)) {
+                    p.getInventory().clear();p.getInventory().setArmorContents(new ItemStack[4]);
+                    p.setHealth(Objects.requireNonNull(p.getAttribute(Attribute.MAX_HEALTH)).getValue());
+                    p.setFoodLevel(20);p.setSaturation(20);p.setFireTicks(0);p.setFallDistance(0);
+                }
+                Location s1=location(modePath(m.mode)+".spawn1"),s2=location(modePath(m.mode)+".spawn2");
+                if(s1!=null)a.teleport(s1);if(s2!=null)b.teleport(s2);
+                applyKit(a,m.mode);applyKit(b,m.mode);
+                String score=m.winsA+"-"+m.winsB;
+                tell(a,"&eRound complete: &6"+score+" &8| &fFirst to "+needed+" wins.");
+                tell(b,"&eRound complete: &6"+score+" &8| &fFirst to "+needed+" wins.");
+                a.sendTitle("§6§lNEXT ROUND","§fSeries "+score,5,30,10);
+                b.sendTitle("§6§lNEXT ROUND","§fSeries "+score,5,30,10);
+                return;
+            }
+            reason=reason+" Series: "+m.winsA+"-"+m.winsB;
+        }
         matches.remove(m.a); matches.remove(m.b); lastHit.remove(m.a); lastHit.remove(m.b);
         if(winner!=null) {
             UUID loser=m.opponent(winner);
@@ -409,14 +435,15 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         if(active.containsKey(id))restore(p,quiet);
         if(!quiet)tell(p,"&aYou left AdPVP.");
     }
-    private void challenge(Player from,Player target,String mode) {
+    private void challenge(Player from,Player target,String mode) { challenge(from,target,mode,1); }
+    private void challenge(Player from,Player target,String mode,int bestOf) {
         if(from.equals(target)){tell(from,"&cYou cannot duel yourself.");return;}
         if(!modeIds.contains(mode)){tell(from,"&cUnknown mode.");return;}
         if(matches.containsKey(from.getUniqueId())||matches.containsKey(target.getUniqueId())||active.containsKey(from.getUniqueId())||active.containsKey(target.getUniqueId())){tell(from,"&cOne of the players is already busy.");return;}
         if(location(modePath(mode)+".spawn1")==null||location(modePath(mode)+".spawn2")==null){tell(from,"&cThis arena is not configured yet.");return;}
-        challenges.put(target.getUniqueId(),new Challenge(from.getUniqueId(),mode,System.currentTimeMillis()));
+        challenges.put(target.getUniqueId(),new Challenge(from.getUniqueId(),mode,System.currentTimeMillis(),bestOf));
         tell(from,"&aDuel request sent to "+target.getName()+".");
-        tell(target,"&e"+from.getName()+" challenged you to "+modeName(mode)+"&e. Use &f/adpvp accept");
+        tell(target,"&e"+from.getName()+" challenged you to "+modeName(mode)+(bestOf>1?" (Best of "+bestOf+")":"")+"&e. Use &f/adpvp accept");
         target.playSound(target.getLocation(),Sound.BLOCK_NOTE_BLOCK_PLING,1,1.3f);
     }
     private void accept(Player target) {
@@ -425,7 +452,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         Player from=Bukkit.getPlayer(c.from());
         if(from==null||!from.isOnline()){tell(target,"&cThe challenger is no longer online.");return;}
         if(active.containsKey(target.getUniqueId())||active.containsKey(from.getUniqueId())){tell(target,"&cA player is busy.");return;}
-        enterSession(from,c.mode()); enterSession(target,c.mode()); startMatch(from,target,c.mode());
+        enterSession(from,c.mode()); enterSession(target,c.mode()); startMatch(from,target,c.mode(),false,c.bestOf());
     }
     public boolean isInMatch(UUID id) { return matches.containsKey(id); }
     private void stats(Player p) {
@@ -506,7 +533,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         if(sub.equals("stats")){if(player(sender))stats((Player)sender);return true;}
         if(sub.equals("top")||sub.equals("leaderboard")){if(player(sender))leaderboard((Player)sender);return true;}
         if(sub.equals("spectate")){if(player(sender)&&args.length>1){Player t=Bukkit.getPlayerExact(args[1]);if(t==null)tell(sender,"&cPlayer not found.");else spectator((Player)sender,t);}else tell(sender,"&cUsage: /adpvp spectate <player>");return true;}
-        if(sub.equals("duel")){if(player(sender)&&args.length>2){Player t=Bukkit.getPlayerExact(args[1]);if(t==null)tell(sender,"&cPlayer not found.");else challenge((Player)sender,t,args[2].toLowerCase(Locale.ROOT));}else tell(sender,"&cUsage: /adpvp duel <player> <mode>");return true;}
+        if(sub.equals("duel")){if(player(sender)&&args.length>2){Player t=Bukkit.getPlayerExact(args[1]);if(t==null)tell(sender,"&cPlayer not found.");else {int best=1;if(args.length>3){try{best=Integer.parseInt(args[3]);}catch(NumberFormatException ignored){} }if(best!=1&&best!=3&&best!=5){tell(sender,"&cSeries must be 1, 3 or 5.");return true;}challenge((Player)sender,t,args[2].toLowerCase(Locale.ROOT),best);}}else tell(sender,"&cUsage: /adpvp duel <player> <mode> [1|3|5]");return true;}
         if(sub.equals("kitadmin")) {
             if(!player(sender)||!admin(sender))return true;
             if(args.length<2||!modeIds.contains(args[1].toLowerCase(Locale.ROOT))){tell(sender,"&cUsage: /adpvp kitadmin <mode>");return true;}
@@ -549,6 +576,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         if(args.length==2&&args[0].equalsIgnoreCase("kitadmin"))return modeIds;
         if(args.length==2&&args[0].equalsIgnoreCase("duel"))return Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();
         if(args.length==3&&args[0].equalsIgnoreCase("duel"))return modeIds;
+        if(args.length==4&&args[0].equalsIgnoreCase("duel"))return List.of("1","3","5");
         if(args.length==2&&args[0].equalsIgnoreCase("event"))return List.of("start","join","round","end");
         if(args.length==3&&args[0].equalsIgnoreCase("event")&&args[1].equalsIgnoreCase("start"))return modeIds;
         return Collections.emptyList();
