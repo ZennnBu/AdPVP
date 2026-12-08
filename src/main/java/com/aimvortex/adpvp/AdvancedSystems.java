@@ -27,6 +27,7 @@ public final class AdvancedSystems implements Listener {
     private final File playersFile;
     private final YamlConfiguration data;
     private final Map<UUID,UUID> partyInvites = new HashMap<>();
+    private final Map<String,List<List<UUID>>> teamQueues = new HashMap<>();
     private final Map<UUID,LinkedHashSet<UUID>> parties = new HashMap<>();
     private final Map<UUID,Integer> streaks = new HashMap<>();
     private final Map<UUID,Long> onlineSince = new HashMap<>();
@@ -261,6 +262,30 @@ public final class AdvancedSystems implements Listener {
         p.performCommand("adpvp duel "+opponent.getName()+" "+mode);
         msg(opponent,"§e"+p.getName()+" requested a rematch in "+mode+". Use §f/adpvp accept§e.");
     }
+    private void queueParty(Player leader,String mode) {
+        if(!(plugin instanceof AdPVP core)){msg(leader,"§cMatch system unavailable.");return;}
+        UUID owner=partyOwner(leader.getUniqueId());
+        if(owner==null||!owner.equals(leader.getUniqueId())){msg(leader,"§cOnly a party leader can queue the party.");return;}
+        if(!List.of("axe","sword","crystal","uhc","boxing","mace","spear").contains(mode)){msg(leader,"§cUnknown mode.");return;}
+        List<UUID> team=new ArrayList<>(parties.getOrDefault(owner,new LinkedHashSet<>()));
+        if(team.size()<2){msg(leader,"§cYou need at least 2 players in your party for team matchmaking.");return;}
+        for(UUID id:team){Player member=Bukkit.getPlayer(id);if(member==null){msg(leader,"§cAll party members must be online.");return;}if(core.isInMatch(id)){msg(leader,"§cA party member is already in a match.");return;}}
+        for(List<List<UUID>> q:teamQueues.values())q.removeIf(t->t.contains(owner));
+        List<List<UUID>> q=teamQueues.computeIfAbsent(mode,k->new ArrayList<>());
+        List<UUID> opponent=null;
+        for(List<UUID> candidate:q)if(candidate.size()==team.size()){opponent=candidate;break;}
+        if(opponent==null){q.add(team);for(UUID id:team){Player m=Bukkit.getPlayer(id);if(m!=null)msg(m,"§eParty queued for §6"+mode+" §7("+team.size()+"v"+team.size()+"). Waiting for another party...");}return;}
+        q.remove(opponent);
+        if(core.startTeamMatch(team,opponent,mode)) {
+            for(UUID id:team){Player m=Bukkit.getPlayer(id);if(m!=null)msg(m,"§aTeam opponent found!");}
+            for(UUID id:opponent){Player m=Bukkit.getPlayer(id);if(m!=null)msg(m,"§aTeam opponent found!");}
+        } else {q.add(opponent);msg(leader,"§cCould not start team match. Check arena spawns and player availability.");}
+    }
+    private void unqueueParty(Player leader) {
+        UUID owner=partyOwner(leader.getUniqueId());if(owner==null){msg(leader,"§cYou are not in a party.");return;}
+        boolean removed=false;for(List<List<UUID>> q:teamQueues.values())removed|=q.removeIf(t->t.contains(owner));
+        msg(leader,removed?"§eParty removed from team queue.":"§7Your party was not queued.");
+    }
     private UUID partyOwner(UUID member) {
         for(var entry:parties.entrySet()) if(entry.getValue().contains(member)) return entry.getKey();
         return null;
@@ -327,6 +352,8 @@ public final class AdvancedSystems implements Listener {
                 else if(args.length==4&&args[2].equalsIgnoreCase("invite")){Player t=Bukkit.getPlayerExact(args[3]);if(t==null||t.equals(p))msg(p,"§cPlayer not found.");else invite(p,t);}
                 else if(args.length==3&&args[2].equalsIgnoreCase("accept"))acceptInvite(p);
                 else if(args.length==3&&args[2].equalsIgnoreCase("leave"))leaveParty(p);
+                else if(args.length==4&&args[2].equalsIgnoreCase("queue"))queueParty(p,args[3].toLowerCase(Locale.ROOT));
+                else if(args.length==3&&args[2].equalsIgnoreCase("unqueue"))unqueueParty(p);
                 else partyInfo(p);
             }
             case "shop" -> {
