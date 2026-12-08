@@ -488,6 +488,20 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         enterSession(from,c.mode()); enterSession(target,c.mode()); startMatch(from,target,c.mode(),false,c.bestOf(),c.arena());
     }
     public boolean isInMatch(UUID id) { return matches.containsKey(id); }
+    public void playReplay(Player viewer,List<String> frames) {
+        if(frames==null||frames.isEmpty()){tell(viewer,"&cReplay has no frames.");return;}
+        UUID id=viewer.getUniqueId();
+        if(active.containsKey(id)){tell(viewer,"&cLeave your current AdPVP session first.");return;}
+        snapshot(viewer);active.put(id,"replay");players.set(id+".active","replay");savePlayers();
+        viewer.setGameMode(GameMode.SPECTATOR);viewer.setAllowFlight(true);viewer.setFlying(true);
+        final int[] index={0};
+        Bukkit.getScheduler().runTaskTimer(this,task->{
+            if(!viewer.isOnline()||!active.containsKey(id)){task.cancel();return;}
+            if(index[0]>=frames.size()){task.cancel();restore(viewer,false);return;}
+            Location frame=parseLocation(frames.get(index[0]++));if(frame!=null)viewer.teleport(frame);
+        },1L,2L);
+        tell(viewer,"&aReplay playback started. It will restore your session automatically.");
+    }
     private void stats(Player p) {
         String id=p.getUniqueId().toString();
         tell(p,"&6&lYOUR RANKED PROFILE");
