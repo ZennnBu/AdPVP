@@ -24,6 +24,8 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
     private static final String KIT_PREFIX = "§0§lKit Editor §8» §6";
     private static final String DEFAULT_KIT_PREFIX = "§0§lDefault Kit §8» §6";
     private static final String KIT_MODE_TITLE = "§0§lAdPVP §8» §6Default Kits";
+    private static final String ADV_ADMIN_TITLE = "§0§lAdPVP §8» §6Advanced Control";
+    private static final String ARENA_ADMIN_TITLE = "§0§lAdPVP §8» §6Arena Manager";
     private static final String SELECTOR_NAME = "§6§lAdPVP §8| §fModes";
     private final List<String> modeIds = List.of("axe","sword","crystal","uhc","boxing","mace","spear");
     private final Map<UUID,String> active = new HashMap<>();
@@ -47,13 +49,15 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         int hitsA, hitsB;
         int winsA, winsB;
         final int bestOf;
-        Match(UUID a, UUID b, String mode) { this(a,b,mode,false,1); }
-        Match(UUID a, UUID b, String mode, boolean eventMatch) { this(a,b,mode,eventMatch,1); }
-        Match(UUID a, UUID b, String mode, boolean eventMatch, int bestOf) { this.a=a; this.b=b; this.mode=mode; this.eventMatch=eventMatch; this.bestOf=bestOf; }
+        final String arena;
+        Match(UUID a, UUID b, String mode) { this(a,b,mode,false,1,null); }
+        Match(UUID a, UUID b, String mode, boolean eventMatch) { this(a,b,mode,eventMatch,1,null); }
+        Match(UUID a, UUID b, String mode, boolean eventMatch, int bestOf) { this(a,b,mode,eventMatch,bestOf,null); }
+        Match(UUID a, UUID b, String mode, boolean eventMatch, int bestOf, String arena) { this.a=a; this.b=b; this.mode=mode; this.eventMatch=eventMatch; this.bestOf=bestOf; this.arena=arena; }
         UUID opponent(UUID id) { return a.equals(id) ? b : a; }
         boolean contains(UUID id) { return a.equals(id)||b.equals(id); }
     }
-    private record Challenge(UUID from, String mode, long created, int bestOf) {}
+    private record Challenge(UUID from, String mode, long created, int bestOf, String arena) {}
 
     @Override public void onEnable() {
         saveDefaultConfig();
@@ -100,6 +104,14 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
     private String modeName(String mode) {
         YamlConfiguration m=YamlConfiguration.loadConfiguration(new File(getDataFolder(),"modes.yml"));
         return c(m.getString(modePath(mode)+".display","&6"+mode));
+    }
+    private Location arenaLocation(String arena,String point) {
+        if(arena==null||arena.isBlank())return null;
+        return location("arenas."+arena.toLowerCase(Locale.ROOT)+"."+point);
+    }
+    private Location matchLocation(Match m,String point) {
+        Location custom=arenaLocation(m.arena,point);
+        return custom!=null?custom:location(modePath(m.mode)+"."+point);
     }
     private Location location(String path) {
         String raw=getConfig().getString(path);
@@ -148,6 +160,21 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
     private String modeConfig(String id,String key,String def) {
         return YamlConfiguration.loadConfiguration(new File(getDataFolder(),"modes.yml")).getString(modePath(id)+"."+key,def);
     }
+    private void openAdvancedAdmin(Player p) {
+        Inventory inv=Bukkit.createInventory(null,27,ADV_ADMIN_TITLE);fill(inv);
+        inv.setItem(10,item(Material.GOLD_INGOT,"&6Seasonal ELO: "+(getConfig().getBoolean("settings.seasonal-elo",true)?"&aON":"&cOFF"),"&7Toggle seasonal ranked points"));
+        inv.setItem(12,item(Material.CLOCK,"&6Daily Missions: "+(getConfig().getBoolean("settings.daily-missions",true)?"&aON":"&cOFF"),"&7Toggle daily mission rewards"));
+        inv.setItem(14,item(Material.EMERALD,"&6Reward Points","&7Mission points: 50 kills / 30 playtime"));
+        inv.setItem(16,item(Material.BOOK,"&fAdvanced Data","&7Stored in plugins/AdPVP/advanced.yml"));
+        inv.setItem(22,item(Material.ARROW,"&fBack"));p.openInventory(inv);
+    }
+    private void openArenaAdmin(Player p) {
+        Inventory inv=Bukkit.createInventory(null,27,ARENA_ADMIN_TITLE);fill(inv);
+        inv.setItem(10,item(Material.ENDER_EYE,"&6Create / Update Arena","&7/adpvp arena set <name> <1|2>"));
+        inv.setItem(13,item(Material.BOOK,"&fList Arenas","&7/adpvp arena list"));
+        inv.setItem(16,item(Material.BARRIER,"&cDelete Arena","&7/adpvp arena delete <name>"));
+        inv.setItem(22,item(Material.ARROW,"&fBack"));p.openInventory(inv);
+    }
     private void openAdmin(Player p) {
         Inventory inv=Bukkit.createInventory(null,36,ADMIN_TITLE); fill(inv);
         inv.setItem(10,item(Material.COMPASS,"&6Selector Spawn","&7Set to your current location"));
@@ -156,6 +183,8 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         inv.setItem(16,item(Material.CLOCK,"&6Tournament / Event","&7Use /adpvp event start <mode>"));
         inv.setItem(22,item(Material.BOOK,"&fReload Config","&7Reload config and mode definitions"));
         inv.setItem(28,item(Material.CHEST,"&6&lMode Default Kits","&7Customize the shared kit for every mode"));
+        inv.setItem(24,item(Material.NETHER_STAR,"&6&lAdvanced Settings","&7Season, rewards and ranked controls"));
+        inv.setItem(26,item(Material.ENDER_EYE,"&6&lPrivate Arenas","&7Manage named arena spawn pairs"));
         inv.setItem(31,item(Material.BARRIER,"&cClose"));
         p.openInventory(inv);
     }
@@ -339,11 +368,12 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
     }
     private void startMatch(Player a,Player b,String mode) { startMatch(a,b,mode,false,1); }
     private void startMatch(Player a,Player b,String mode,boolean eventMatch) { startMatch(a,b,mode,eventMatch,1); }
-    private void startMatch(Player a,Player b,String mode,boolean eventMatch,int bestOf) {
-        Match match=new Match(a.getUniqueId(),b.getUniqueId(),mode,eventMatch,bestOf);
+    private void startMatch(Player a,Player b,String mode,boolean eventMatch,int bestOf) { startMatch(a,b,mode,eventMatch,bestOf,null); }
+    private void startMatch(Player a,Player b,String mode,boolean eventMatch,int bestOf,String arena) {
+        Match match=new Match(a.getUniqueId(),b.getUniqueId(),mode,eventMatch,bestOf,arena);
         matches.put(match.a,match); matches.put(match.b,match);
         active.put(match.a,mode); active.put(match.b,mode);
-        Location s1=location(modePath(mode)+".spawn1"),s2=location(modePath(mode)+".spawn2");
+        Location s1=matchLocation(match,"spawn1"),s2=matchLocation(match,"spawn2");
         if(s1!=null)a.teleport(s1); if(s2!=null)b.teleport(s2);
         for(Player p:List.of(a,b)) {
             p.setGameMode(GameMode.SURVIVAL); p.setHealth(Objects.requireNonNull(p.getAttribute(Attribute.MAX_HEALTH)).getValue());
@@ -367,7 +397,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
                     p.setHealth(Objects.requireNonNull(p.getAttribute(Attribute.MAX_HEALTH)).getValue());
                     p.setFoodLevel(20);p.setSaturation(20);p.setFireTicks(0);p.setFallDistance(0);
                 }
-                Location s1=location(modePath(m.mode)+".spawn1"),s2=location(modePath(m.mode)+".spawn2");
+                Location s1=matchLocation(m,"spawn1"),s2=matchLocation(m,"spawn2");
                 if(s1!=null)a.teleport(s1);if(s2!=null)b.teleport(s2);
                 applyKit(a,m.mode);applyKit(b,m.mode);
                 String score=m.winsA+"-"+m.winsB;
@@ -436,12 +466,15 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         if(!quiet)tell(p,"&aYou left AdPVP.");
     }
     private void challenge(Player from,Player target,String mode) { challenge(from,target,mode,1); }
-    private void challenge(Player from,Player target,String mode,int bestOf) {
+    private void challenge(Player from,Player target,String mode,int bestOf) { challenge(from,target,mode,bestOf,null); }
+    private void challenge(Player from,Player target,String mode,int bestOf,String arena) {
         if(from.equals(target)){tell(from,"&cYou cannot duel yourself.");return;}
         if(!modeIds.contains(mode)){tell(from,"&cUnknown mode.");return;}
         if(matches.containsKey(from.getUniqueId())||matches.containsKey(target.getUniqueId())||active.containsKey(from.getUniqueId())||active.containsKey(target.getUniqueId())){tell(from,"&cOne of the players is already busy.");return;}
-        if(location(modePath(mode)+".spawn1")==null||location(modePath(mode)+".spawn2")==null){tell(from,"&cThis arena is not configured yet.");return;}
-        challenges.put(target.getUniqueId(),new Challenge(from.getUniqueId(),mode,System.currentTimeMillis(),bestOf));
+        Location one=arenaLocation(arena,"spawn1"),two=arenaLocation(arena,"spawn2");
+        if(one==null||two==null){one=location(modePath(mode)+".spawn1");two=location(modePath(mode)+".spawn2");}
+        if(one==null||two==null){tell(from,"&cThis arena is not configured yet.");return;}
+        challenges.put(target.getUniqueId(),new Challenge(from.getUniqueId(),mode,System.currentTimeMillis(),bestOf,arena));
         tell(from,"&aDuel request sent to "+target.getName()+".");
         tell(target,"&e"+from.getName()+" challenged you to "+modeName(mode)+(bestOf>1?" (Best of "+bestOf+")":"")+"&e. Use &f/adpvp accept");
         target.playSound(target.getLocation(),Sound.BLOCK_NOTE_BLOCK_PLING,1,1.3f);
@@ -452,7 +485,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         Player from=Bukkit.getPlayer(c.from());
         if(from==null||!from.isOnline()){tell(target,"&cThe challenger is no longer online.");return;}
         if(active.containsKey(target.getUniqueId())||active.containsKey(from.getUniqueId())){tell(target,"&cA player is busy.");return;}
-        enterSession(from,c.mode()); enterSession(target,c.mode()); startMatch(from,target,c.mode(),false,c.bestOf());
+        enterSession(from,c.mode()); enterSession(target,c.mode()); startMatch(from,target,c.mode(),false,c.bestOf(),c.arena());
     }
     public boolean isInMatch(UUID id) { return matches.containsKey(id); }
     private void stats(Player p) {
@@ -557,7 +590,21 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
             }
             return true;
         }
-        if(sub.equals("duel")){if(player(sender)&&args.length>2){Player t=Bukkit.getPlayerExact(args[1]);if(t==null)tell(sender,"&cPlayer not found.");else {int best=1;if(args.length>3){try{best=Integer.parseInt(args[3]);}catch(NumberFormatException ignored){} }if(best!=1&&best!=3&&best!=5){tell(sender,"&cSeries must be 1, 3 or 5.");return true;}challenge((Player)sender,t,args[2].toLowerCase(Locale.ROOT),best);}}else tell(sender,"&cUsage: /adpvp duel <player> <mode> [1|3|5]");return true;}
+        if(sub.equals("duel")){if(player(sender)&&args.length>2){Player t=Bukkit.getPlayerExact(args[1]);if(t==null)tell(sender,"&cPlayer not found.");else {int best=1;String arena=null;if(args.length>3){try{best=Integer.parseInt(args[3]);}catch(NumberFormatException ignored){arena=args[3];}}if(args.length>4)arena=args[4];if(best!=1&&best!=3&&best!=5){tell(sender,"&cSeries must be 1, 3 or 5.");return true;}challenge((Player)sender,t,args[2].toLowerCase(Locale.ROOT),best,arena);}}else tell(sender,"&cUsage: /adpvp duel <player> <mode> [1|3|5] [arena]");return true;}
+        if(sub.equals("arena")) {
+            if(!admin(sender))return true;
+            if(args.length==2&&args[1].equalsIgnoreCase("list")) {
+                var sec=getConfig().getConfigurationSection("arenas");tell(sender,"&6Private arenas:");
+                if(sec==null||sec.getKeys(false).isEmpty())tell(sender,"&7None configured.");
+                else for(String name:sec.getKeys(false))tell(sender,"&e"+name+" &8| &fSpawn 1: "+(arenaLocation(name,"spawn1")!=null?"&aSET":"&cMISSING")+" &8| &fSpawn 2: "+(arenaLocation(name,"spawn2")!=null?"&aSET":"&cMISSING"));
+            } else if(args.length==4&&args[1].equalsIgnoreCase("set")&&(args[3].equals("1")||args[3].equals("2"))&&player(sender)) {
+                String name=args[2].toLowerCase(Locale.ROOT);if(!name.matches("[a-z0-9_-]{2,24}")){tell(sender,"&cName must be 2-24 letters, numbers, _ or -.");return true;}
+                setLocation("arenas."+name+".spawn"+args[3],((Player)sender).getLocation());tell(sender,"&aSaved "+name+" spawn "+args[3]+".");
+            } else if(args.length==3&&args[1].equalsIgnoreCase("delete")) {
+                getConfig().set("arenas."+args[2].toLowerCase(Locale.ROOT),null);saveConfig();tell(sender,"&eArena deleted: "+args[2]);
+            } else tell(sender,"&eUse /adpvp arena list | set <name> <1|2> | delete <name>");
+            return true;
+        }
         if(sub.equals("kitadmin")) {
             if(!player(sender)||!admin(sender))return true;
             if(args.length<2||!modeIds.contains(args[1].toLowerCase(Locale.ROOT))){tell(sender,"&cUsage: /adpvp kitadmin <mode>");return true;}
@@ -602,7 +649,10 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         if(args.length==3&&args[0].equalsIgnoreCase("duel"))return modeIds;
         if(args.length==4&&args[0].equalsIgnoreCase("duel"))return List.of("1","3","5");
         if(args.length==2&&args[0].equalsIgnoreCase("spec"))return List.of("next","prev","leave");
+        if(args.length==2&&args[0].equalsIgnoreCase("arena"))return List.of("list","set","delete");
         if(args.length==2&&args[0].equalsIgnoreCase("event"))return List.of("start","join","round","end");
+        if(args.length==3&&args[0].equalsIgnoreCase("arena")&&(args[1].equalsIgnoreCase("set")||args[1].equalsIgnoreCase("delete")))return List.of("ranked","practice","private");
+        if(args.length==4&&args[0].equalsIgnoreCase("arena")&&args[1].equalsIgnoreCase("set"))return List.of("1","2");
         if(args.length==3&&args[0].equalsIgnoreCase("event")&&args[1].equalsIgnoreCase("start"))return modeIds;
         return Collections.emptyList();
     }
@@ -611,6 +661,13 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         if(!(e.getWhoClicked() instanceof Player p))return;
         String title=e.getView().getTitle();int raw=e.getRawSlot();
         if(getConfig().getBoolean("settings.protect-selector-inventory",true) && (isSelector(e.getCurrentItem())||isSelector(e.getCursor()))){e.setCancelled(true);return;}
+        if(title.equals(ADV_ADMIN_TITLE)) {
+            e.setCancelled(true);if(!admin(p)||e.getCurrentItem()==null)return;
+            if(raw==10){boolean v=!getConfig().getBoolean("settings.seasonal-elo",true);getConfig().set("settings.seasonal-elo",v);saveConfig();openAdvancedAdmin(p);}
+            else if(raw==12){boolean v=!getConfig().getBoolean("settings.daily-missions",true);getConfig().set("settings.daily-missions",v);saveConfig();openAdvancedAdmin(p);}
+            else if(raw==22)openAdmin(p);return;
+        }
+        if(title.equals(ARENA_ADMIN_TITLE)) {e.setCancelled(true);if(!admin(p))return;if(raw==22)openAdmin(p);else if(raw==13){p.closeInventory();p.performCommand("adpvp arena list");}else if(raw==10||raw==16){p.closeInventory();tell(p,"&eUse /adpvp arena set <name> <1|2> or /adpvp arena delete <name>.");}return;}
         if(title.equals(MODE_TITLE)||title.equals(ADMIN_TITLE)){e.setCancelled(true);if(e.getCurrentItem()==null)return;
             if(title.equals(MODE_TITLE)) {
                 String[] ids={"axe","sword","crystal","uhc","boxing","mace","spear"};int[] slots={10,11,12,13,14,15,16};
@@ -622,6 +679,8 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
                 else if(raw==14){openWorldPvp=!openWorldPvp;getConfig().set("settings.open-world-pvp",openWorldPvp);saveConfig();openAdmin(p);}
                 else if(raw==16)tell(p,"&eUse /adpvp event start <mode> to open an event.");
                 else if(raw==22){reloadConfig();openWorldPvp=getConfig().getBoolean("settings.open-world-pvp",true);tell(p,"&aConfig reloaded.");}
+                else if(raw==24)openAdvancedAdmin(p);
+                else if(raw==26)openArenaAdmin(p);
                 else if(raw==28)openAdminKitModes(p);
             }return;
         }
