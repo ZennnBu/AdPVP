@@ -22,6 +22,8 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
     private static final String MODE_TITLE = "§0§lAdPVP §8» §6Modes";
     private static final String ADMIN_TITLE = "§0§lAdPVP §8» §6Control";
     private static final String KIT_PREFIX = "§0§lKit Editor §8» §6";
+    private static final String DEFAULT_KIT_PREFIX = "§0§lDefault Kit §8» §6";
+    private static final String KIT_MODE_TITLE = "§0§lAdPVP §8» §6Default Kits";
     private static final String SELECTOR_NAME = "§6§lAdPVP §8| §fModes";
     private final List<String> modeIds = List.of("axe","sword","crystal","uhc","boxing","mace","spear");
     private final Map<UUID,String> active = new HashMap<>();
@@ -146,19 +148,71 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         inv.setItem(14,item(Material.REDSTONE_TORCH,"&6Open-World PvP: "+(openWorldPvp?"&aON":"&cOFF"),"&7Click to toggle non-match PvP"));
         inv.setItem(16,item(Material.CLOCK,"&6Tournament / Event","&7Use /adpvp event start <mode>"));
         inv.setItem(22,item(Material.BOOK,"&fReload Config","&7Reload config and mode definitions"));
+        inv.setItem(28,item(Material.CHEST,"&6&lMode Default Kits","&7Customize the shared kit for every mode"));
         inv.setItem(31,item(Material.BARRIER,"&cClose"));
         p.openInventory(inv);
+    }
+    private Inventory builtInKit(String mode) {
+        Inventory inv=Bukkit.createInventory(null,54,"AdPVP Kit Template");
+        switch(mode) {
+            case "axe" -> {inv.addItem(new ItemStack(Material.IRON_AXE),new ItemStack(Material.SHIELD),new ItemStack(Material.COOKED_BEEF,16));inv.setItem(45,new ItemStack(Material.IRON_HELMET));inv.setItem(46,new ItemStack(Material.IRON_CHESTPLATE));inv.setItem(47,new ItemStack(Material.IRON_LEGGINGS));inv.setItem(48,new ItemStack(Material.IRON_BOOTS));}
+            case "sword" -> {inv.addItem(new ItemStack(Material.IRON_SWORD),new ItemStack(Material.GOLDEN_APPLE,3),new ItemStack(Material.COOKED_BEEF,16));inv.setItem(45,new ItemStack(Material.IRON_HELMET));inv.setItem(46,new ItemStack(Material.IRON_CHESTPLATE));inv.setItem(47,new ItemStack(Material.IRON_LEGGINGS));inv.setItem(48,new ItemStack(Material.IRON_BOOTS));}
+            case "crystal" -> inv.addItem(new ItemStack(Material.OBSIDIAN,64),new ItemStack(Material.END_CRYSTAL,64),new ItemStack(Material.TOTEM_OF_UNDYING),new ItemStack(Material.NETHERITE_SWORD),new ItemStack(Material.END_ROD));
+            case "uhc" -> {inv.addItem(new ItemStack(Material.DIAMOND_SWORD),new ItemStack(Material.BOW),new ItemStack(Material.ARROW,32),new ItemStack(Material.GOLDEN_APPLE,6),new ItemStack(Material.COBBLESTONE,64),new ItemStack(Material.COOKED_BEEF,16));inv.setItem(45,new ItemStack(Material.DIAMOND_HELMET));inv.setItem(46,new ItemStack(Material.DIAMOND_CHESTPLATE));inv.setItem(47,new ItemStack(Material.DIAMOND_LEGGINGS));inv.setItem(48,new ItemStack(Material.DIAMOND_BOOTS));}
+            case "boxing" -> {inv.addItem(new ItemStack(Material.STICK));inv.setItem(45,new ItemStack(Material.LEATHER_HELMET));inv.setItem(46,new ItemStack(Material.LEATHER_CHESTPLATE));inv.setItem(47,new ItemStack(Material.LEATHER_LEGGINGS));inv.setItem(48,new ItemStack(Material.LEATHER_BOOTS));}
+            case "mace" -> inv.addItem(new ItemStack(Material.MACE),new ItemStack(Material.WIND_CHARGE,16),new ItemStack(Material.ELYTRA));
+            case "spear" -> inv.addItem(new ItemStack(Material.TRIDENT),new ItemStack(Material.SHIELD),new ItemStack(Material.COOKED_BEEF,16));
+        }
+        return inv;
+    }
+    private ItemStack[] defaultContents(String mode) {
+        String base="admin-kits."+mode;
+        if(players.contains(base+".contents"))return readItems(players.getList(base+".contents"),36);
+        Inventory template=builtInKit(mode);ItemStack[] out=new ItemStack[36];
+        for(int i=0;i<36;i++)out[i]=template.getItem(i);
+        return out;
+    }
+    private ItemStack[] defaultArmor(String mode) {
+        String base="admin-kits."+mode;
+        if(players.contains(base+".armor"))return readItems(players.getList(base+".armor"),4);
+        Inventory template=builtInKit(mode);ItemStack[] out=new ItemStack[4];
+        for(int i=0;i<4;i++)out[i]=template.getItem(45+i);
+        return out;
+    }
+    private void openAdminKitModes(Player p) {
+        Inventory inv=Bukkit.createInventory(null,27,KIT_MODE_TITLE);fill(inv);
+        int[] slots={10,11,12,13,14,15,16};
+        Material[] icons={Material.IRON_AXE,Material.IRON_SWORD,Material.END_CRYSTAL,Material.GOLDEN_APPLE,Material.LEATHER_CHESTPLATE,Material.MACE,Material.TRIDENT};
+        for(int i=0;i<modeIds.size();i++)inv.setItem(slots[i],item(icons[i],"&6&l"+modeIds.get(i).toUpperCase(Locale.ROOT)+" Default Kit","&7Click to edit shared kit"));
+        inv.setItem(22,item(Material.ARROW,"&fBack","&7Return to Admin GUI"));p.openInventory(inv);
+    }
+    private void openAdminKitEditor(Player p,String mode) {
+        Inventory inv=Bukkit.createInventory(null,54,DEFAULT_KIT_PREFIX+mode.toUpperCase(Locale.ROOT));
+        ItemStack[] contents=defaultContents(mode),armor=defaultArmor(mode);
+        for(int i=0;i<36;i++)if(contents[i]!=null)inv.setItem(i,contents[i]);
+        for(int i=0;i<4;i++)if(armor[i]!=null)inv.setItem(45+i,armor[i]);
+        inv.setItem(49,item(Material.PAPER,"&fArmor Slots","&7Helmet, chestplate, leggings, boots"));
+        inv.setItem(51,item(Material.REDSTONE,"&cReset Built-in Kit","&7Restore the original starter kit"));
+        inv.setItem(53,item(Material.LIME_DYE,"&a&lSAVE DEFAULT","&7Save the shared server kit"));
+        p.openInventory(inv);
+    }
+    private void saveAdminKitEditor(Player p,Inventory inv,String mode) {
+        String base="admin-kits."+mode;ItemStack[] contents=new ItemStack[36],armor=new ItemStack[4];
+        for(int i=0;i<36;i++)contents[i]=inv.getItem(i);
+        for(int i=0;i<4;i++)armor[i]=inv.getItem(45+i);
+        players.set(base+".contents",contents);players.set(base+".armor",armor);savePlayers();
+        tell(p,"&aShared "+mode+" default kit saved. New matches will use it.");
     }
     private void openKitEditor(Player p,String mode) {
         if(matches.containsKey(p.getUniqueId())||spectators.containsKey(p.getUniqueId())){tell(p,"&cYou cannot edit kits during a match or while spectating.");return;}
         Inventory inv=Bukkit.createInventory(null,54,KIT_PREFIX+mode.toUpperCase(Locale.ROOT));
         String base=p.getUniqueId()+".kits."+mode;
-        ItemStack[] contents=players.contains(base+".contents")?readItems(players.getList(base+".contents"),36):new ItemStack[36];
-        ItemStack[] armor=players.contains(base+".armor")?readItems(players.getList(base+".armor"),4):new ItemStack[4];
+        ItemStack[] contents=players.contains(base+".contents")?readItems(players.getList(base+".contents"),36):defaultContents(mode);
+        ItemStack[] armor=players.contains(base+".armor")?readItems(players.getList(base+".armor"),4):defaultArmor(mode);
         for(int i=0;i<36;i++)if(contents[i]!=null)inv.setItem(i,contents[i]);
         for(int i=0;i<4;i++)if(armor[i]!=null)inv.setItem(45+i,armor[i]);
         inv.setItem(49,item(Material.PAPER,"&fArmor Slots","&7Helmet, chestplate, leggings, boots"));
-        inv.setItem(51,item(Material.REDSTONE,"&cReset to Default","&7Remove your custom kit"));
+        inv.setItem(51,item(Material.REDSTONE,"&cReset to Default","&7Copy the current admin default kit"));
         inv.setItem(53,item(Material.LIME_DYE,"&a&lSAVE KIT","&7Save this mode's personal kit"));
         p.openInventory(inv);
     }
@@ -235,6 +289,12 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         if(players.contains(base+".contents")) {
             p.getInventory().setStorageContents(readItems(players.getList(base+".contents"),36));
             p.getInventory().setArmorContents(readItems(players.getList(base+".armor"),4));
+            return;
+        }
+        String shared="admin-kits."+mode;
+        if(players.contains(shared+".contents")) {
+            p.getInventory().setStorageContents(readItems(players.getList(shared+".contents"),36));
+            p.getInventory().setArmorContents(readItems(players.getList(shared+".armor"),4));
             return;
         }
         p.getInventory().clear(); p.getInventory().setArmorContents(new ItemStack[4]);
@@ -441,6 +501,11 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         if(sub.equals("top")||sub.equals("leaderboard")){if(player(sender))leaderboard((Player)sender);return true;}
         if(sub.equals("spectate")){if(player(sender)&&args.length>1){Player t=Bukkit.getPlayerExact(args[1]);if(t==null)tell(sender,"&cPlayer not found.");else spectator((Player)sender,t);}else tell(sender,"&cUsage: /adpvp spectate <player>");return true;}
         if(sub.equals("duel")){if(player(sender)&&args.length>2){Player t=Bukkit.getPlayerExact(args[1]);if(t==null)tell(sender,"&cPlayer not found.");else challenge((Player)sender,t,args[2].toLowerCase(Locale.ROOT));}else tell(sender,"&cUsage: /adpvp duel <player> <mode>");return true;}
+        if(sub.equals("kitadmin")) {
+            if(!player(sender)||!admin(sender))return true;
+            if(args.length<2||!modeIds.contains(args[1].toLowerCase(Locale.ROOT))){tell(sender,"&cUsage: /adpvp kitadmin <mode>");return true;}
+            openAdminKitEditor((Player)sender,args[1].toLowerCase(Locale.ROOT));return true;
+        }
         if(sub.equals("kit")) {
             if(!player(sender))return true;Player p=(Player)sender;String mode=active.get(p.getUniqueId());
             if(mode==null){tell(p,"&cJoin a mode first.");return true;}
@@ -466,11 +531,12 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
             setLocation(modePath(mode)+"."+point,p.getLocation());tell(p,"&aSaved "+point+" for "+mode+".");return true;
         }
         if(modeIds.contains(sub)){if(player(sender))queue((Player)sender,sub);return true;}
-        tell(sender,"&c/adpvp gui|admin|spawn|<mode>|duel|accept|leave|kit|stats|top|spectate|event|pvp|selector");
+        tell(sender,"&c/adpvp gui|admin|spawn|<mode>|duel|accept|leave|kit|kitadmin|stats|top|spectate|event|pvp|selector");
         return true;
     }
     @Override public List<String> onTabComplete(CommandSender sender,Command command,String alias,String[] args) {
-        if(args.length==1)return List.of("gui","admin","spawn","axe","sword","crystal","uhc","boxing","mace","spear","duel","accept","leave","kit","stats","top","spectate","event","pvp","selector");
+        if(args.length==1)return List.of("gui","admin","spawn","axe","sword","crystal","uhc","boxing","mace","spear","duel","accept","leave","kit","kitadmin","stats","top","spectate","event","pvp","selector");
+        if(args.length==2&&args[0].equalsIgnoreCase("kitadmin"))return modeIds;
         if(args.length==2&&args[0].equalsIgnoreCase("duel"))return Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();
         if(args.length==3&&args[0].equalsIgnoreCase("duel"))return modeIds;
         if(args.length==2&&args[0].equalsIgnoreCase("event"))return List.of("start","join","round","end");
@@ -493,14 +559,33 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
                 else if(raw==14){openWorldPvp=!openWorldPvp;getConfig().set("settings.open-world-pvp",openWorldPvp);saveConfig();openAdmin(p);}
                 else if(raw==16)tell(p,"&eUse /adpvp event start <mode> to open an event.");
                 else if(raw==22){reloadConfig();openWorldPvp=getConfig().getBoolean("settings.open-world-pvp",true);tell(p,"&aConfig reloaded.");}
+                else if(raw==28)openAdminKitModes(p);
             }return;
+        }
+        if(title.equals(KIT_MODE_TITLE)) {
+            e.setCancelled(true);
+            if(!admin(p)||e.getCurrentItem()==null)return;
+            int[] slots={10,11,12,13,14,15,16};
+            for(int i=0;i<slots.length;i++)if(raw==slots[i]){openAdminKitEditor(p,modeIds.get(i));return;}
+            if(raw==22)openAdmin(p);
+            return;
+        }
+        if(title.startsWith(DEFAULT_KIT_PREFIX)) {
+            if(!admin(p)){e.setCancelled(true);return;}
+            if(raw<0||raw>=54){if(raw>=54&&e.isShiftClick())e.setCancelled(true);return;}
+            if(raw==49||raw==50||raw==52){e.setCancelled(true);return;}
+            String mode=title.substring(DEFAULT_KIT_PREFIX.length()).toLowerCase(Locale.ROOT);
+            if(raw==51){e.setCancelled(true);players.set("admin-kits."+mode,null);savePlayers();openAdminKitEditor(p,mode);tell(p,"&e"+mode+" default restored to built-in kit.");return;}
+            if(raw==53){e.setCancelled(true);saveAdminKitEditor(p,e.getInventory(),mode);p.closeInventory();return;}
+            if(raw>=36&&raw<=44)e.setCancelled(true);
+            return;
         }
         if(title.startsWith(KIT_PREFIX)) {
             if(getConfig().getBoolean("settings.protect-selector-inventory",true) && (isSelector(e.getCurrentItem())||isSelector(e.getCursor()))){e.setCancelled(true);return;}
             if(raw<0){e.setCancelled(true);return;}
             if(raw>=54){if(e.isShiftClick())e.setCancelled(true);return;}
             if(raw==49||raw==50||raw==52){e.setCancelled(true);return;}
-            if(raw==51){e.setCancelled(true);String mode=title.substring(KIT_PREFIX.length()).toLowerCase(Locale.ROOT);players.set(p.getUniqueId()+".kits."+mode,null);savePlayers();p.closeInventory();tell(p,"&eKit reset to default.");return;}
+            if(raw==51){e.setCancelled(true);String mode=title.substring(KIT_PREFIX.length()).toLowerCase(Locale.ROOT);players.set(p.getUniqueId()+".kits."+mode,null);savePlayers();p.closeInventory();applyKit(p,mode);tell(p,"&eKit reset to the current admin default.");return;}
             if(raw==53){e.setCancelled(true);String mode=title.substring(KIT_PREFIX.length()).toLowerCase(Locale.ROOT);saveKitEditor(p,e.getInventory(),mode);p.closeInventory();return;}
             if(raw>=36&&raw<=44)e.setCancelled(true);
         }
@@ -508,7 +593,9 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
     @EventHandler public void onInventoryDrag(InventoryDragEvent e) {
         String title=e.getView().getTitle();
         if(title.equals(MODE_TITLE)||title.equals(ADMIN_TITLE)){e.setCancelled(true);return;}
-        if(title.startsWith(KIT_PREFIX))for(int slot:e.getRawSlots())if(slot>=36&&slot<=53){e.setCancelled(true);return;}
+        if(title.equals(KIT_MODE_TITLE)){e.setCancelled(true);return;}
+        if(title.startsWith(DEFAULT_KIT_PREFIX))for(int slot:e.getRawSlots())if((slot>=36&&slot<=44)||slot>=49){e.setCancelled(true);return;}
+        if(title.startsWith(KIT_PREFIX))for(int slot:e.getRawSlots())if((slot>=36&&slot<=44)||slot>=49){e.setCancelled(true);return;}
     }
     @EventHandler public void onInteract(PlayerInteractEvent e) {
         ItemStack it=e.getItem();if(it==null||!it.hasItemMeta()||!it.getItemMeta().hasDisplayName())return;
