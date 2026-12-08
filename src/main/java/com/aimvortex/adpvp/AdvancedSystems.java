@@ -34,6 +34,10 @@ public final class AdvancedSystems implements Listener {
     private final Map<UUID,Integer> combos = new HashMap<>();
     private final Map<UUID,Long> lastComboAt = new HashMap<>();
     private BukkitTask playtimeTask;
+    private final Map<UUID,List<String>> replayFrames = new HashMap<>();
+    private final Map<UUID,Long> replayLastSample = new HashMap<>();
+    private final Map<UUID,Set<String>> replayIds = new HashMap<>();
+    private BukkitTask replayTask;
 
     public AdvancedSystems(JavaPlugin plugin) {
         this.plugin=plugin;
@@ -44,8 +48,9 @@ public final class AdvancedSystems implements Listener {
         refreshSeason();
         for(Player p:Bukkit.getOnlinePlayers()) onlineSince.put(p.getUniqueId(),System.currentTimeMillis());
         playtimeTask=plugin.getServer().getScheduler().runTaskTimer(plugin, this::savePlaytime, 1200L, 1200L);
+        replayTask=plugin.getServer().getScheduler().runTaskTimer(plugin,this::flushFinishedReplays,20L,20L);
     }
-    public void shutdown() { savePlaytime(); saveParties(); if(playtimeTask!=null)playtimeTask.cancel(); save(); }
+    public void shutdown() { savePlaytime(); saveParties(); flushAllReplays(); if(playtimeTask!=null)playtimeTask.cancel(); if(replayTask!=null)replayTask.cancel(); save(); }
     private void save() { try { data.save(file); } catch(IOException ex) { plugin.getLogger().severe("Could not save advanced.yml: "+ex.getMessage()); } }
     private String path(UUID id) { return "players."+id; }
     private void msg(CommandSender s,String m) { s.sendMessage("§6§lAdPVP §8» §r"+m); }
@@ -97,6 +102,50 @@ public final class AdvancedSystems implements Listener {
                 save();
             }
         } catch(Exception ex) { data.set("season.start",today); save(); }
+    }
+    private String encode(Location l) {
+        if(l==null||l.getWorld()==null)return null;
+        return l.getWorld().getName()+","+l.getX()+","+l.getY()+","+l.getZ()+","+l.getYaw()+","+l.getPitch();
+    }
+    @EventHandler public void captureReplay(PlayerMoveEvent e) {
+        if(!(plugin instanceof AdPVP core)||!core.isInMatch(e.getPlayer().getUniqueId()))return;
+        UUID id=e.getPlayer().getUniqueId();long now=System.currentTimeMillis();
+        if(now-replayLastSample.getOrDefault(id,0L)<1000L)return;
+        String frame=encode(e.getTo());if(frame==null)return;
+        List<String> frames=replayFrames.computeIfAbsent(id,k->new ArrayList<>());
+        if(frames.size()<360)frames.add(frame);
+        replayLastSample.put(id,now);
+    }
+    private void flushFinishedReplays() {
+        if(!(plugin instanceof AdPVP core))return;
+        for(UUID id:new ArrayList<>(replayFrames.keySet()))if(!core.isInMatch(id))persistReplay(id);
+    }
+    private void flushAllReplays() { for(UUID id:new ArrayList<>(replayFrames.keySet()))persistReplay(id); }
+    private void persistReplay(UUID id) {
+        List<String> frames=replayFrames.remove(id);replayLastSample.remove(id);
+        if(frames==null||frames.size()<2)return;
+        String replayId=id.toString().substring(0,8)+"-"+System.currentTimeMillis();
+        String base="replays."+replayId;
+        data.set(base+".owner",id.toString());data.set(base+".created",System.currentTimeMillis());data.set(base+".frames",new ArrayList<>(frames));
+        List<String> ids=data.getStringList("replay-index."+id);ids.add(0,replayId);
+        while(ids.size()>10){String old=ids.remove(ids.size()-1);data.set("replays."+old,null);}
+        data.set("replay-index."+id,ids);save();
+    }
+    private void replayCommand(Player p,String[] args) {
+        List<String> ids=data.getStringList("replay-index."+p.getUniqueId());
+        if(args.length<3||args[2].equalsIgnoreCase("list")) {
+            msg(p,"§6§lYOUR PLAYABLE REPLAYS");
+            if(ids.isEmpty()){msg(p,"§7No completed replay captured yet.");return;}
+            for(String id:ids)msg(p,"§e"+id+" §8| §f/adpvp advanced replay play "+id);
+            return;
+        }
+        if(args[2].equalsIgnoreCase("play")&&args.length>=4) {
+            String id=args[3];if(!ids.contains(id)){msg(p,"§cReplay not found in your replay library.");return;}
+            List<String> frames=data.getStringList("replays."+id+".frames");
+            if(plugin instanceof AdPVP core)core.playReplay(p,frames);
+            return;
+        }
+        msg(p,"§eUse /adpvp advanced replay list|play <id>.");
     }
     private int elo(UUID id) { return data.getInt(path(id)+".seasonElo",1000); }
     private String division(int e) {
@@ -266,7 +315,7 @@ public final class AdvancedSystems implements Listener {
             case "season" -> msg(p,"§6"+data.getString("season.name","Season 1")+" §8| §fStarted: §e"+data.getString("season.start","unknown")+" §8| §fResets every 30 days.");
             case "profile" -> openProfile(p);
             case "history" -> showHistory(p);
-            case "replay" -> showMatchRecords(p);
+            case "replay" -> replayCommand(p,args);
             case "rematch" -> rematch(p);
             case "missions" -> {String k=path(p.getUniqueId());msg(p,"§6§lDAILY MISSIONS");msg(p,"§f5 eliminations: §e"+data.getInt(k+".dailyKills")+"/5 §8(§6+50 points§8)");msg(p,"§f30 minutes online: §e"+data.getInt(k+".dailyMinutes")+"/30 §8(§6+30 points§8)");msg(p,"§fReward points: §6"+data.getInt(k+".points"));checkMissions(p);}
             case "party" -> {
