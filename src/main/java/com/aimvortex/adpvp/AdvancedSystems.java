@@ -1,10 +1,12 @@
 package com.aimvortex.adpvp;
 
+import net.kyori.adventure.text.Component;
 import org.bukkit.*;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.*;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.player.*;
 import org.bukkit.inventory.*;
@@ -15,41 +17,83 @@ import org.bukkit.scheduler.BukkitTask;
 import java.io.File;
 import java.io.IOException;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 
 public final class AdvancedSystems implements Listener {
     private final JavaPlugin plugin;
     private final File file;
+    private final File playersFile;
     private final YamlConfiguration data;
     private final Map<UUID,UUID> partyInvites = new HashMap<>();
     private final Map<UUID,LinkedHashSet<UUID>> parties = new HashMap<>();
     private final Map<UUID,Integer> streaks = new HashMap<>();
     private final Map<UUID,Long> onlineSince = new HashMap<>();
+    private final Map<UUID,UUID> comboTargets = new HashMap<>();
+    private final Map<UUID,Integer> combos = new HashMap<>();
+    private final Map<UUID,Long> lastComboAt = new HashMap<>();
     private BukkitTask playtimeTask;
 
     public AdvancedSystems(JavaPlugin plugin) {
         this.plugin=plugin;
         file=new File(plugin.getDataFolder(),"advanced.yml");
+        playersFile=new File(plugin.getDataFolder(),"players.yml");
         data=YamlConfiguration.loadConfiguration(file);
+        loadParties();
         refreshSeason();
         for(Player p:Bukkit.getOnlinePlayers()) onlineSince.put(p.getUniqueId(),System.currentTimeMillis());
         playtimeTask=plugin.getServer().getScheduler().runTaskTimer(plugin, this::savePlaytime, 1200L, 1200L);
     }
-    public void shutdown() { savePlaytime(); if(playtimeTask!=null)playtimeTask.cancel(); save(); }
+    public void shutdown() { savePlaytime(); saveParties(); if(playtimeTask!=null)playtimeTask.cancel(); save(); }
     private void save() { try { data.save(file); } catch(IOException ex) { plugin.getLogger().severe("Could not save advanced.yml: "+ex.getMessage()); } }
     private String path(UUID id) { return "players."+id; }
     private void msg(CommandSender s,String m) { s.sendMessage("§6§lAdPVP §8» §r"+m); }
+
+    private void loadParties() {
+        var section=data.getConfigurationSection("parties");
+        if(section==null)return;
+        for(String ownerKey:section.getKeys(false)) {
+            try {
+                UUID owner=UUID.fromString(ownerKey);
+                LinkedHashSet<UUID> members=new LinkedHashSet<>();
+                for(String raw:data.getStringList("parties."+ownerKey)) {
+                    try { members.add(UUID.fromString(raw)); } catch(IllegalArgumentException ignored) {}
+                }
+                members.add(owner);
+                if(members.size()>5) {
+                    LinkedHashSet<UUID> limited=new LinkedHashSet<>();
+                    limited.add(owner);
+                    for(UUID member:members)if(!member.equals(owner)&&limited.size()<5)limited.add(member);
+                    members=limited;
+                }
+                parties.put(owner,members);
+            } catch(IllegalArgumentException ignored) {}
+        }
+    }
+    private void saveParties() {
+        data.set("parties",null);
+        for(var entry:parties.entrySet())
+            data.set("parties."+entry.getKey(),entry.getValue().stream().map(UUID::toString).toList());
+        save();
+    }
     private void refreshSeason() {
         String today=LocalDate.now().toString();
         String start=data.getString("season.start");
-        if(start==null) { data.set("season.start",today); data.set("season.name","Season 1"); save(); return; }
+        if(start==null) { data.set("season.start",today); data.set("season.number",1); data.set("season.name","Season 1"); save(); return; }
         try {
-            if(LocalDate.parse(start).plusDays(30).isBefore(LocalDate.now())) {
+            LocalDate started=LocalDate.parse(start);
+            if(!started.plusDays(30).isAfter(LocalDate.now())) {
                 int n=data.getInt("season.number",1)+1;
+                data.set("season.archive."+data.getInt("season.number",1)+".ended",today);
                 data.set("season.number",n); data.set("season.name","Season "+n);
-                data.set("season.start",today); data.set("season.archive."+n+".ended",today);
-                for(String key:data.getConfigurationSection("players")==null?Collections.<String>emptySet():data.getConfigurationSection("players").getKeys(false))
+                data.set("season.start",today);
+                var section=data.getConfigurationSection("players");
+                if(section!=null)for(String key:section.getKeys(false)) {
                     data.set("players."+key+".seasonElo",1000);
+                    data.set("players."+key+".seasonWins",0);
+                    data.set("players."+key+".seasonLosses",0);
+                }
                 save();
             }
         } catch(Exception ex) { data.set("season.start",today); save(); }
@@ -78,11 +122,12 @@ public final class AdvancedSystems implements Listener {
     private void record(Player p,String result) {
         String k=path(p.getUniqueId())+".history";
         List<String> h=data.getStringList(k); h.add(0,LocalDate.now()+" | "+result);
-        if(h.size()>10)h=h.subList(0,10); data.set(k,h);
+        if(h.size()>10)h=new ArrayList<>(h.subList(0,10)); data.set(k,h);
     }
     private void savePlaytime() {
         long now=System.currentTimeMillis();
         for(Player p:Bukkit.getOnlinePlayers()) {
+            dailyReset(p);
             UUID id=p.getUniqueId(); long last=onlineSince.getOrDefault(id,now);
             long minutes=Math.max(0,(now-last)/60000L);
             if(minutes>0) {
@@ -125,14 +170,47 @@ public final class AdvancedSystems implements Listener {
         inv.setItem(10,icon(Material.GOLD_INGOT,"§6§lRank & ELO","§7"+division(elo(id)),"§fELO: §6"+elo(id),"§fSeason: §e"+data.getString("season.name","Season 1")));
         inv.setItem(13,icon(Material.DIAMOND_SWORD,"§f§lSeason Record","§aWins: "+data.getInt(k+".seasonWins"),"§cLosses: "+data.getInt(k+".seasonLosses")));
         inv.setItem(16,icon(Material.EMERALD,"§a§lReward Points","§fPoints: §6"+data.getInt(k+".points")));
-        inv.setItem(22,icon(Material.PAPER,"§f§lRecent Matches","§7Use /adpvp advanced history"));
+        inv.setItem(22,icon(Material.PAPER,"§f§lMatch Records","§7Use /adpvp advanced replay"));
         p.openInventory(inv);
     }
     private void showHistory(Player p) {
         List<String> h=data.getStringList(path(p.getUniqueId())+".history");
-        msg(p,"§6§lRECENT MATCH HISTORY");
+        msg(p,"§6§lRECENT RANKED HISTORY");
         if(h.isEmpty()){msg(p,"§7No recorded ranked results yet.");return;}
         for(String line:h)msg(p,"§f"+line);
+    }
+    private void showMatchRecords(Player p) {
+        List<String> logs=data.getStringList(path(p.getUniqueId())+".matchRecords");
+        msg(p,"§6§lRECENT MATCH RECORDS");
+        if(logs.isEmpty()){msg(p,"§7No match records saved yet.");return;}
+        for(String line:logs)msg(p,"§f"+line);
+        msg(p,"§8These are match summaries, not playable video replays.");
+    }
+    private void saveMatchRecord(Player p,Player opponent,String mode,boolean won) {
+        String k=path(p.getUniqueId());
+        List<String> logs=data.getStringList(k+".matchRecords");
+        String line=LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))+
+                " | "+mode+" | "+(won?"WIN":"LOSS")+" vs "+opponent.getName();
+        logs.add(0,line);
+        if(logs.size()>10)logs=new ArrayList<>(logs.subList(0,10));
+        data.set(k+".matchRecords",logs);
+        data.set(k+".rematch.player",opponent.getUniqueId().toString());
+        data.set(k+".rematch.name",opponent.getName());
+        data.set(k+".rematch.mode",mode);
+        data.set(k+".rematch.savedAt",System.currentTimeMillis());
+    }
+    private void rematch(Player p) {
+        String k=path(p.getUniqueId());
+        String raw=data.getString(k+".rematch.player");
+        String mode=data.getString(k+".rematch.mode");
+        if(raw==null||mode==null){msg(p,"§cNo previous opponent is saved yet.");return;}
+        Player opponent;
+        try { opponent=Bukkit.getPlayer(UUID.fromString(raw)); }
+        catch(IllegalArgumentException ex){msg(p,"§cSaved opponent data is invalid.");return;}
+        if(opponent==null||!opponent.isOnline()){msg(p,"§cYour previous opponent is offline.");return;}
+        if(opponent.equals(p)){msg(p,"§cInvalid rematch opponent.");return;}
+        p.performCommand("adpvp duel "+opponent.getName()+" "+mode);
+        msg(opponent,"§e"+p.getName()+" requested a rematch in "+mode+". Use §f/adpvp accept§e.");
     }
     private UUID partyOwner(UUID member) {
         for(var entry:parties.entrySet()) if(entry.getValue().contains(member)) return entry.getKey();
@@ -142,8 +220,9 @@ public final class AdvancedSystems implements Listener {
         UUID owner=partyOwner(p.getUniqueId());
         LinkedHashSet<UUID> group=owner==null?null:parties.get(owner);
         if(group==null) { msg(p,"§7You are not in a party. Use /adpvp advanced party create.");return; }
-        String names=String.join("§7, §f",group.stream().map(id->{Player x=Bukkit.getPlayer(id);return x==null?"Offline":x.getName();}).toList());
+        String names=String.join("§7, §f",group.stream().map(id->{Player x=Bukkit.getPlayer(id);return x==null?Bukkit.getOfflinePlayer(id).getName()==null?"Offline":Bukkit.getOfflinePlayer(id).getName():x.getName();}).toList());
         msg(p,"§6Party §8("+group.size()+"/5)§7: §f"+names);
+        msg(p,"§7Leader: §f"+Bukkit.getOfflinePlayer(owner).getName());
     }
     private void invite(Player leader,Player target) {
         UUID owner=partyOwner(leader.getUniqueId());
@@ -151,31 +230,35 @@ public final class AdvancedSystems implements Listener {
         LinkedHashSet<UUID> group=parties.get(leader.getUniqueId());
         if(group==null){group=new LinkedHashSet<>();group.add(leader.getUniqueId());parties.put(leader.getUniqueId(),group);}
         if(group.size()>=5){msg(leader,"§cParty is full (5 players).");return;}
+        if(partyOwner(target.getUniqueId())!=null){msg(leader,"§cThat player is already in a party.");return;}
         partyInvites.put(target.getUniqueId(),leader.getUniqueId());
         msg(leader,"§aParty invite sent to "+target.getName()+".");
         msg(target,"§e"+leader.getName()+" invited you. Use /adpvp advanced party accept.");
+        saveParties();
     }
     private void acceptInvite(Player p) {
         UUID leader=partyInvites.remove(p.getUniqueId());
         if(leader==null||Bukkit.getPlayer(leader)==null){msg(p,"§cNo valid party invite.");return;}
         LinkedHashSet<UUID> group=parties.get(leader);
         if(group==null||group.size()>=5){msg(p,"§cThat party is no longer available.");return;}
-        for(LinkedHashSet<UUID> g:parties.values())g.remove(p.getUniqueId());
+        UUID existing=partyOwner(p.getUniqueId());
+        if(existing!=null){msg(p,"§cLeave your current party first.");return;}
         group.add(p.getUniqueId());
         for(UUID id:group){Player member=Bukkit.getPlayer(id);if(member!=null)msg(member,"§e"+p.getName()+" joined the party.");}
+        saveParties();
     }
     private void leaveParty(Player p) {
-        UUID id=p.getUniqueId();UUID owner=null;
-        for(var entry:parties.entrySet())if(entry.getValue().contains(id)){owner=entry.getKey();break;}
+        UUID id=p.getUniqueId();UUID owner=partyOwner(id);
         if(owner==null){msg(p,"§cYou are not in a party.");return;}
         LinkedHashSet<UUID> group=parties.get(owner);
         if(owner.equals(id)) {
             parties.remove(owner);
             for(UUID member:group){Player online=Bukkit.getPlayer(member);if(online!=null)msg(online,"§cParty disbanded.");}
         } else {group.remove(id);msg(p,"§eYou left the party.");}
+        saveParties();
     }
     public boolean handle(CommandSender sender,String[] args) {
-        if(args.length<2){msg(sender,"§eAdvanced: profile, season, history, missions, party, cosmetic, top");return true;}
+        if(args.length<2){msg(sender,"§eAdvanced: profile, season, history, replay, rematch, missions, party, cosmetic, top");return true;}
         String sub=args[1].toLowerCase(Locale.ROOT);
         if(!(sender instanceof Player p)) {msg(sender,"§cIn-game only.");return true;}
         dailyReset(p);
@@ -183,9 +266,15 @@ public final class AdvancedSystems implements Listener {
             case "season" -> msg(p,"§6"+data.getString("season.name","Season 1")+" §8| §fStarted: §e"+data.getString("season.start","unknown")+" §8| §fResets every 30 days.");
             case "profile" -> openProfile(p);
             case "history" -> showHistory(p);
+            case "replay" -> showMatchRecords(p);
+            case "rematch" -> rematch(p);
             case "missions" -> {String k=path(p.getUniqueId());msg(p,"§6§lDAILY MISSIONS");msg(p,"§f5 eliminations: §e"+data.getInt(k+".dailyKills")+"/5 §8(§6+50 points§8)");msg(p,"§f30 minutes online: §e"+data.getInt(k+".dailyMinutes")+"/30 §8(§6+30 points§8)");msg(p,"§fReward points: §6"+data.getInt(k+".points"));checkMissions(p);}
             case "party" -> {
-                if(args.length==3&&args[2].equalsIgnoreCase("create")){leaveParty(p);LinkedHashSet<UUID> g=new LinkedHashSet<>();g.add(p.getUniqueId());parties.put(p.getUniqueId(),g);msg(p,"§aParty created.");}
+                if(args.length==3&&args[2].equalsIgnoreCase("create")) {
+                    UUID owner=partyOwner(p.getUniqueId());
+                    if(owner!=null){msg(p,"§cLeave your current party first.");break;}
+                    LinkedHashSet<UUID> g=new LinkedHashSet<>();g.add(p.getUniqueId());parties.put(p.getUniqueId(),g);saveParties();msg(p,"§aParty created.");
+                }
                 else if(args.length==4&&args[2].equalsIgnoreCase("invite")){Player t=Bukkit.getPlayerExact(args[3]);if(t==null||t.equals(p))msg(p,"§cPlayer not found.");else invite(p,t);}
                 else if(args.length==3&&args[2].equalsIgnoreCase("accept"))acceptInvite(p);
                 else if(args.length==3&&args[2].equalsIgnoreCase("leave"))leaveParty(p);
@@ -203,19 +292,35 @@ public final class AdvancedSystems implements Listener {
                 msg(p,"§6§lSEASON LEADERBOARD");
                 for(int i=0;i<Math.min(10,ids.size());i++){String id=ids.get(i);OfflinePlayer op=Bukkit.getOfflinePlayer(UUID.fromString(id));msg(p,"§e#"+(i+1)+" §f"+(op.getName()==null?"Unknown":op.getName())+" §8- §6"+data.getInt("players."+id+".seasonElo",1000));}
             }
-            default -> msg(p,"§eAdvanced: profile, season, history, missions, party, cosmetic, top");
+            default -> msg(p,"§eAdvanced: profile, season, history, replay, rematch, missions, party, cosmetic, top");
         }
         save();return true;
     }
-    @EventHandler public void onJoin(PlayerJoinEvent e) {onlineSince.put(e.getPlayer().getUniqueId(),System.currentTimeMillis());dailyReset(e.getPlayer());}
-    @EventHandler public void onQuit(PlayerQuitEvent e) {savePlaytime();onlineSince.remove(e.getPlayer().getUniqueId());leavePartyQuiet(e.getPlayer().getUniqueId());}
-    private void leavePartyQuiet(UUID id) {
-        UUID owner=null;for(var x:parties.entrySet())if(x.getValue().contains(id)){owner=x.getKey();break;}
-        if(owner!=null){LinkedHashSet<UUID> g=parties.get(owner);if(owner.equals(id))parties.remove(owner);else g.remove(id);}
+    @EventHandler public void onJoin(PlayerJoinEvent e) {
+        onlineSince.put(e.getPlayer().getUniqueId(),System.currentTimeMillis());
+        dailyReset(e.getPlayer());
+    }
+    @EventHandler public void onQuit(PlayerQuitEvent e) {
+        savePlaytime();onlineSince.remove(e.getPlayer().getUniqueId());
+        comboTargets.remove(e.getPlayer().getUniqueId());combos.remove(e.getPlayer().getUniqueId());lastComboAt.remove(e.getPlayer().getUniqueId());
+        saveParties();
+    }
+    @EventHandler public void onDamage(EntityDamageByEntityEvent e) {
+        if(!(e.getEntity() instanceof Player victim))return;
+        Player attacker=null;
+        if(e.getDamager() instanceof Player p)attacker=p;
+        else if(e.getDamager() instanceof org.bukkit.entity.Projectile projectile&&projectile.getShooter() instanceof Player p)attacker=p;
+        if(attacker==null||attacker.equals(victim)||e.isCancelled())return;
+        long now=System.currentTimeMillis();UUID aid=attacker.getUniqueId(),vid=victim.getUniqueId();
+        if(!vid.equals(comboTargets.get(aid))||now-lastComboAt.getOrDefault(aid,0L)>2500L)combos.put(aid,0);
+        comboTargets.put(aid,vid);lastComboAt.put(aid,now);
+        int count=combos.merge(aid,1,Integer::sum);
+        if(count>=2)attacker.sendActionBar(Component.text("§6§l"+count+" HIT COMBO §8» §f"+victim.getName()));
     }
     @EventHandler public void onDeath(PlayerDeathEvent e) {
         Player victim=e.getEntity(), killer=victim.getKiller();
         streaks.remove(victim.getUniqueId());
+        combos.remove(victim.getUniqueId());comboTargets.remove(victim.getUniqueId());lastComboAt.remove(victim.getUniqueId());
         if(killer==null||killer.equals(victim))return;
         dailyReset(killer);String k=path(killer.getUniqueId());
         data.set(k+".dailyKills",data.getInt(k+".dailyKills")+1);
@@ -229,6 +334,13 @@ public final class AdvancedSystems implements Listener {
             case "endrod" -> victim.getWorld().spawnParticle(Particle.END_ROD,at,22,.35,.45,.35,.04);
         }
         if(streak==3||streak==5||streak==10)Bukkit.broadcastMessage("§6§lAdPVP §8» §e"+killer.getName()+" is on a "+streak+" kill streak!");
+        YamlConfiguration sessions=YamlConfiguration.loadConfiguration(playersFile);
+        String mode=sessions.getString(victim.getUniqueId()+".active");
+        String killerMode=sessions.getString(killer.getUniqueId()+".active");
+        if(mode!=null&&mode.equals(killerMode)&&plugin instanceof AdPVP core&&core.isInMatch(killer.getUniqueId())&&core.isInMatch(victim.getUniqueId())) {
+            saveMatchRecord(killer,victim,mode,true);
+            saveMatchRecord(victim,killer,mode,false);
+        }
         checkMissions(killer);
         if(data.getBoolean("settings.seasonalElo",true) && plugin instanceof AdPVP core && core.isInMatch(killer.getUniqueId()) && core.isInMatch(victim.getUniqueId())) changeElo(killer,victim);
         save();
