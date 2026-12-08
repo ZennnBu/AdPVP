@@ -443,7 +443,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
             }
         }
         for(UUID sid:new ArrayList<>(spectators.keySet())) {
-            if(spectators.get(sid).equals(m.a)||spectators.get(sid).equals(m.b)) {
+            if(m.all().contains(spectators.get(sid))) {
                 Player sp=Bukkit.getPlayer(sid); spectators.remove(sid);
                 if(sp!=null)restore(sp,true);
             }
@@ -797,7 +797,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
     }
     @EventHandler public void onRespawn(PlayerRespawnEvent e) {
         Player p=e.getPlayer();Match m=matches.get(p.getUniqueId());
-        if(m!=null){Location loc=location(modePath(m.mode)+".spawn1");if(loc!=null)e.setRespawnLocation(loc);}
+        if(m!=null){Location loc=matchLocation(m,m.teamA.contains(p.getUniqueId())?"spawn1":"spawn2");if(loc!=null)e.setRespawnLocation(loc);}
     }
     @EventHandler public void onQuit(PlayerQuitEvent e) {
         Player p=e.getPlayer();UUID id=p.getUniqueId();Match m=matches.get(id);
