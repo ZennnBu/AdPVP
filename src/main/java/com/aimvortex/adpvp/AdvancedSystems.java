@@ -223,7 +223,7 @@ public final class AdvancedSystems implements Listener {
         }
         if(streak==3||streak==5||streak==10)Bukkit.broadcastMessage("§6§lAdPVP §8» §e"+killer.getName()+" is on a "+streak+" kill streak!");
         checkMissions(killer);
-        if(data.getBoolean("settings.seasonalElo",true))changeElo(killer,victim);
+        if(data.getBoolean("settings.seasonalElo",true) && plugin instanceof AdPVP core && core.isInMatch(killer.getUniqueId()) && core.isInMatch(victim.getUniqueId())) changeElo(killer,victim);
         save();
     }
 }
