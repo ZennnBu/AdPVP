@@ -3,11 +3,11 @@ version: 1.2.0
 main: com.aimvortex.adpvp.AdPVP
 api-version: '1.21'
 author: Zennbu
-description: Multi-mode practice PvP with matchmaking, duels, ranked seasons and advanced player systems.
+description: Multi-mode practice PvP with team matchmaking, private arenas, replays, ranked seasons and advanced administration.
 commands:
   adpvp:
     description: AdPVP modes, matchmaking, duels and administration
-    usage: /adpvp <gui|admin|mode|duel|accept|leave|kit|kitadmin|stats|top|spectate|event|pvp|selector|advanced>
+    usage: /adpvp <gui|admin|mode|duel|arena|accept|leave|kit|kitadmin|stats|top|spectate|spec|event|pvp|selector|advanced>
     aliases: [pvp]
   advocate:
     description: Set the main AdPVP selector spawn
