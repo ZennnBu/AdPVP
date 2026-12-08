@@ -56,6 +56,28 @@ A Paper 1.21.11 practice-PvP gamemode plugin built for Java 21.
 - `/adpvp event end` — close the event.
 - `/advocate setspawn` — set the selector spawn.
 
+## Advanced systems
+- 30-day ranked seasons with Bronze, Silver, Gold, Diamond, Master and Champion divisions.
+- Match-only seasonal ELO changes (+25 for a win, -20 for a loss), season leaderboard and recent ranked match history.
+- Parties with leader invites, accept, leave and a five-player cap.
+- Daily missions: five eliminations and 30 minutes online, rewarding persistent points.
+- Selectable kill effects: flame, happy-villager and end-rod particles.
+- Kill-streak announcements at 3, 5 and 10 eliminations.
+- Profile GUI showing season rank, record and reward points.
+- Advanced player data is stored separately in `plugins/AdPVP/advanced.yml`.
+
+### Advanced commands
+- `/adpvp advanced profile` — open your profile GUI.
+- `/adpvp advanced season` — view the active season and reset date.
+- `/adpvp advanced top` — seasonal ELO leaderboard.
+- `/adpvp advanced history` — recent ranked results.
+- `/adpvp advanced missions` — daily mission progress and points.
+- `/adpvp advanced party create` — create a party.
+- `/adpvp advanced party invite <player>` — invite a player (leader only).
+- `/adpvp advanced party accept` — accept an invite.
+- `/adpvp advanced party leave` — leave or disband your party.
+- `/adpvp advanced cosmetic <none|flame|happy|endrod>` — choose your kill effect.
+
 ## Arena setup
 1. Stand at the first arena spawn and run `/adpvp <mode> setspawn1`.
 2. Stand at the second arena spawn and run `/adpvp <mode> setspawn2`.
