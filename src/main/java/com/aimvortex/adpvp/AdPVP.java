@@ -280,7 +280,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         players.set(base+"level",p.getLevel()); players.set(base+"exp",p.getExp());
         players.set(base+"totalExp",p.getTotalExperience()); players.set(base+"gamemode",p.getGameMode().name());
         players.set(base+"health",p.getHealth()); players.set(base+"food",p.getFoodLevel());
-        players.set(base+"saturation",p.getSaturation());
+        players.set(base+"saturation",p.getSaturation());players.set(base+"allowFlight",p.getAllowFlight());players.set(base+"flying",p.isFlying());
         Location l=p.getLocation();
         players.set(base+"location",l.getWorld().getName()+","+l.getX()+","+l.getY()+","+l.getZ()+","+l.getYaw()+","+l.getPitch());
         players.set(p.getUniqueId()+".active","session");
@@ -300,6 +300,7 @@ public final class AdPVP extends JavaPlugin implements Listener, CommandExecutor
         p.setTotalExperience(players.getInt(base+"totalExp"));
         p.setFoodLevel(players.getInt(base+"food",20)); p.setSaturation((float)players.getDouble(base+"saturation",5));
         try { p.setGameMode(GameMode.valueOf(players.getString(base+"gamemode","SURVIVAL"))); } catch(Exception ignored){}
+        boolean allowFlight=players.getBoolean(base+"allowFlight",false);p.setAllowFlight(allowFlight);if(allowFlight)p.setFlying(players.getBoolean(base+"flying",false));
         double health=players.getDouble(base+"health",20);
         double max=Objects.requireNonNull(p.getAttribute(Attribute.MAX_HEALTH)).getValue();
         p.setHealth(Math.max(1,Math.min(health,max)));
