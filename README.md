@@ -13,11 +13,12 @@ A Paper 1.21.11 practice-PvP gamemode plugin built for Java 21.
 
 ## Included systems
 - Black GUI with white and gold accents.
-- Seven-mode selector and admin control GUI.
+- Seven-mode selector and admin control GUI with a dedicated shared-default-kit editor for all seven modes.
 - Matchmaking queues per mode; players are paired automatically.
 - Direct player challenges and accept flow.
 - Arena spawn 1 / spawn 2 support for each mode.
-- Built-in starter kits for every mode plus per-player custom kit editor.
+- Admins can customize and save each mode's shared default kit (items and armor) directly from the Admin GUI.
+- Players can edit a personal copy of the configured default kit for their active mode; resetting restores the latest admin default.
 - Survival inventory, armor, offhand, ender chest, XP, health, food, game mode and return location are isolated and saved before a session.
 - Session recovery after disconnect or server restart.
 - Match tracking, win/loss records, kills, deaths and ELO rating.
@@ -36,7 +37,7 @@ A Paper 1.21.11 practice-PvP gamemode plugin built for Java 21.
 - `/adpvp duel <player> <mode>` — challenge a player.
 - `/adpvp accept` — accept a pending challenge.
 - `/adpvp kit` — open the active mode's personal kit editor.
-- `/adpvp kit reset` — reset the active mode's custom kit to its built-in starter kit.
+- `/adpvp kit reset` — reset the active mode's personal kit to the current admin default.
 - `/adpvp stats` — view ELO and win/loss stats.
 - `/adpvp top` — view the ELO leaderboard.
 - `/adpvp spectate <player>` — spectate an active match.
@@ -44,7 +45,8 @@ A Paper 1.21.11 practice-PvP gamemode plugin built for Java 21.
 - `/adpvp event join` — join an open event.
 
 ## Admin commands
-- `/adpvp admin` — open the admin GUI.
+- `/adpvp admin` — open the admin GUI, then choose **Mode Default Kits** to configure any mode's shared kit.
+- `/adpvp kitadmin <mode>` — open a mode's shared default-kit editor directly.
 - `/adpvp <mode> setspawn1` — set player-one / respawn point.
 - `/adpvp <mode> setspawn2` — set player-two point.
 - `/adpvp pvp <on|off>` — toggle non-match open-world PvP.
