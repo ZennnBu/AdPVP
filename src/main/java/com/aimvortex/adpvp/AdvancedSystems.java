@@ -258,7 +258,7 @@ public final class AdvancedSystems implements Listener {
         saveParties();
     }
     public boolean handle(CommandSender sender,String[] args) {
-        if(args.length<2){msg(sender,"§eAdvanced: profile, season, history, replay, rematch, missions, party, cosmetic, top");return true;}
+        if(args.length<2){msg(sender,"§eAdvanced: profile, season, history, replay, rematch, missions, party, shop, cosmetic, top");return true;}
         String sub=args[1].toLowerCase(Locale.ROOT);
         if(!(sender instanceof Player p)) {msg(sender,"§cIn-game only.");return true;}
         dailyReset(p);
@@ -280,10 +280,31 @@ public final class AdvancedSystems implements Listener {
                 else if(args.length==3&&args[2].equalsIgnoreCase("leave"))leaveParty(p);
                 else partyInfo(p);
             }
+            case "shop" -> {
+                String k=path(p.getUniqueId());
+                if(args.length>=3&&args[2].equalsIgnoreCase("buy")) {
+                    if(args.length<4){msg(p,"§eUse /adpvp advanced shop buy <flame|happy|endrod>.");return true;}
+                    String type=args[3].toLowerCase(Locale.ROOT);
+                    int cost=switch(type){case "flame"->100;case "happy"->150;case "endrod"->200;default->-1;};
+                    if(cost<0){msg(p,"§cUnknown cosmetic.");return true;}
+                    if(data.getBoolean(k+".unlocked."+type)){msg(p,"§eYou already own that effect.");return true;}
+                    int points=data.getInt(k+".points");
+                    if(points<cost){msg(p,"§cNot enough points. Need "+cost+"; you have "+points+".");return true;}
+                    data.set(k+".points",points-cost);data.set(k+".unlocked."+type,true);save();
+                    msg(p,"§aUnlocked §6"+type+" §afor §e"+cost+" points§a!");
+                } else {
+                    msg(p,"§6§lCOSMETIC SHOP §8| §fYour points: §e"+data.getInt(k+".points"));
+                    msg(p,"§e/flame §7- 100 points | /happy §7- 150 points | /endrod §7- 200 points");
+                    msg(p,"§7Buy with /adpvp advanced shop buy <effect>.");
+                }
+            }
             case "cosmetic" -> {
-                if(args.length<3){msg(p,"§eCosmetics: none, flame, happy, endrod. Use /adpvp advanced cosmetic <type>");return true;}
+                if(args.length<3){msg(p,"§eUse /adpvp advanced cosmetic <none|flame|happy|endrod>");return true;}
                 String type=args[2].toLowerCase(Locale.ROOT);
                 if(!Set.of("none","flame","happy","endrod").contains(type)){msg(p,"§cUnknown cosmetic.");return true;}
+                if(!type.equals("none")&&!data.getBoolean(path(p.getUniqueId())+".unlocked."+type)) {
+                    msg(p,"§cYou do not own that effect. Visit /adpvp advanced shop.");return true;
+                }
                 data.set(path(p.getUniqueId())+".cosmetic",type);save();msg(p,"§aKill effect set to §6"+type+".");
             }
             case "top" -> {
